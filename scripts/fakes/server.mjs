@@ -131,7 +131,14 @@ function send(res, status, body) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  let url;
+  try {
+    // Throws on a path such as `//`, which would otherwise crash the fake.
+    url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  } catch {
+    send(res, 400, { error: 'bad request path' });
+    return;
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204, CORS);
     res.end();

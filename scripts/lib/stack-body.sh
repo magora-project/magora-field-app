@@ -118,10 +118,13 @@ group_members() {
 }
 # signal_target <pid>: "-<pid>" (its whole process group) when the process leads
 # its own group, as spawn-daemon.mjs starts it, so helpers it spawned stop with
-# it; otherwise the PID alone.
+# it; otherwise the PID alone. Returns 1, printing nothing, when the group
+# cannot be read: falling back to the PID alone could leave a member running
+# with no record.
 signal_target() {
   local pgid
   pgid="$(ps -o pgid= -p "$1" 2>/dev/null | tr -d ' ')"
+  [ -n "${pgid}" ] || return 1
   if [ "${pgid}" = "$1" ]; then printf -- '-%s' "$1"; else printf '%s' "$1"; fi
 }
 
@@ -217,21 +220,27 @@ member_is() {
 }
 
 # finish_interrupted_stop <name>: a members file left by a stop that never
-# finished. SIGKILLs each listed PID that is still the listed process (it was
+# finished. Anything at that path counts; if it cannot be read, it is kept and
+# it returns 1. SIGKILLs each listed PID that is still the listed process (it was
 # already sent SIGTERM), waits up to 2 s for them to go, then removes the file.
 # If a listed PID is still there, or cannot be told apart from a new process,
 # the file is kept and it returns 1, so the stop fails and startup ends.
 finish_interrupted_stop() {
-  local name="$1" members="${STATE}/$1.members" m t left unread i rc
-  [ -f "${members}" ] || return 0
+  local name="$1" members="${STATE}/$1.members" m t left unread i rc list
+  [ -e "${members}" ] || [ -L "${members}" ] || return 0
   note "finishing an interrupted stop of ${name}"
+  # Read once: a list that cannot be read must not pass as an empty one.
+  if ! list="$(cat -- "${members}" 2>/dev/null)"; then
+    note "${name}: cannot read ${members}; the interrupted stop is unfinished, and the file is kept for the next run"
+    return 1
+  fi
   while read -r m t; do
     [ -n "${m}" ] && [ -n "${t}" ] || continue
     if member_is "${m}" "${t}"; then
       note "${name}: PID ${m} (started ${t}) survived an interrupted stop; sending SIGKILL"
       kill -KILL "${m}" 2>/dev/null
     fi
-  done < "${members}"
+  done <<< "${list}"
   for ((i = 0; i < 20; i++)); do
     left=""
     unread=""
@@ -241,7 +250,7 @@ finish_interrupted_stop() {
       rc=$?
       [ "${rc}" -eq 0 ] && left="${left} ${m}"
       [ "${rc}" -eq 2 ] && unread="${unread} ${m}"
-    done < "${members}"
+    done <<< "${list}"
     [ -z "${left}${unread}" ] && break
     sleep 0.1
   done
@@ -280,8 +289,8 @@ stop_recorded_leader() {
     return 0
   fi
   if [ -z "${started}" ]; then
-    note "not stopping PID ${pid}: no recorded start time, so its identity is unresolved"
-    return 0
+    note "not stopping ${name} (PID ${pid}): no recorded start time, so its identity is unresolved; its record is kept for the next run"
+    return 1
   fi
   is_recorded "${pid}" "${started}" "${expect}"
   case $? in
@@ -303,7 +312,10 @@ stop_recorded_leader() {
   # again while any member exists, and each group signal follows a signal-0
   # probe that found it populated.
   local target
-  target="$(signal_target "${pid}")"
+  if ! target="$(signal_target "${pid}")"; then
+    note "not stopping ${name} (PID ${pid}): its process group cannot be read; its record is kept for the next run"
+    return 1
+  fi
   # Without a saved member list an interrupted stop could not be finished
   # later, so nothing is signalled until the list is saved.
   if ! record_members "${name}" "${pid}" "${started}"; then

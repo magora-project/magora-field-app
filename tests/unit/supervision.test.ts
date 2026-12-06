@@ -313,6 +313,58 @@ describe('stop_recorded (stack-body.sh)', () => {
     }
   });
 
+  test('signals nothing, and keeps the record, when a live recorded PID has no start time', () => {
+    const marker = newMarker();
+    let leader = 0;
+    try {
+      startRecorded(marker);
+      const pidfile = path.join(dir, 'svc.pid');
+      leader = Number(fs.readFileSync(pidfile, 'utf8').split('\n')[0]);
+      fs.writeFileSync(pidfile, `${leader}\n`);
+      const r = stopRecorded(marker);
+      expect(r.status).toBe(1);
+      expect(isAlive(leader)).toBe(true);
+      expect(sleepers(marker)).toHaveLength(1);
+      expect(fs.readFileSync(pidfile, 'utf8')).toBe(`${leader}\n`);
+    } finally {
+      if (leader) {
+        try {
+          process.kill(-leader, 'SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+      killSleepers(marker);
+    }
+  });
+
+  test('signals nothing, and keeps the records, when an interrupted stop\'s member list cannot be read', () => {
+    const marker = newMarker();
+    let leader = 0;
+    try {
+      startRecorded(marker);
+      leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
+      // A directory where the member list goes: reading it fails for any user,
+      // root included.
+      fs.mkdirSync(path.join(dir, 'svc.members'));
+      const r = stopRecorded(marker);
+      expect(r.status).toBe(1);
+      expect(isAlive(leader)).toBe(true);
+      expect(sleepers(marker)).toHaveLength(1);
+      expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(true);
+      expect(fs.statSync(path.join(dir, 'svc.members')).isDirectory()).toBe(true);
+    } finally {
+      if (leader) {
+        try {
+          process.kill(-leader, 'SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+      killSleepers(marker);
+    }
+  });
+
   test('signals nothing, and keeps the record, when the member list cannot be saved', () => {
     const marker = newMarker();
     let leader = 0;
@@ -352,6 +404,7 @@ describe('stop_recorded (stack-body.sh)', () => {
   test.each([
     ['start time', 'lstart='],
     ['command', 'command='],
+    ['process group', '-o pgid='],
   ])('signals nothing, and keeps the record, when a live process\'s %s cannot be read', (_what, psArg) => {
     const marker = newMarker();
     let leader = 0;

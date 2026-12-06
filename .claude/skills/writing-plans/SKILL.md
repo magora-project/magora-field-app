@@ -124,7 +124,7 @@ Fix issues inline.
 
 ## Plan Review
 
-Saving the plan commits it; then review it. Check the typed targets by hand against the tree (`## Typed targets`), then have a reviewer subagent from a different model read the plan fresh. An empty reviewer reply is an unrun review, not a pass. Fix findings inline. Review again after any fix. After two rounds where the new findings all sit in the previous round's fixes, apply `.claude/rules/process.md` `## Stop rule`. What blocks is in `## What blocks` there.
+Saving the plan commits it; then review it. Check the typed targets by hand against the tree (`## Typed targets`), then have a reviewer subagent read the plan fresh: from a different vendor where one is available, else a fresh Claude subagent with no session context (`.claude/rules/process.md` `## Review dispatch`). An empty reviewer reply is an unrun review, not a pass. Fix findings inline. Review again after any fix. After two rounds where the new findings all sit in the previous round's fixes, apply `.claude/rules/process.md` `## Stop rule`. What blocks is in `## What blocks` there.
 
 Do not edit a committed plan to tick off progress; track checkboxes in your session. Only an amendment edits it, and an amendment is re-reviewed.
 

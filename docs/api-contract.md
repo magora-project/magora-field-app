@@ -63,6 +63,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 
 - **Source:** `src/pages/MapPage.jsx` (`nodes` section), `src/pages/NodePage.jsx` (`fetchData`), `src/lib/geo.js` (`parseNodeLocation`).
 - **Map:** `supabase.from('nodes').select('*, detections!inner(id)').eq('detections.range_status', 'plausible').limit(1, { foreignTable: 'detections' })`. A node is listed only once it has a plausible detection.
+- **Map bounding box (app):** the query has no box filter, because `nodes` has no plain latitude and longitude columns to filter on; it returns every listed node, including the seeded Colorado post. The app keeps only the nodes whose `location` (read with the same parsing as `parseNodeLocation`) falls inside the map's box, so `nearbyNodes(bbox)` (plan Task 14) returns the two Big Bend nodes alone. The node count is small, so filtering after the read loses nothing.
 - **Place:** `supabase.from('nodes').select('*').eq('id', id).single()`.
 - **Response:** node rows; `location` is PostGIS `geography(Point)` (hex EWKB or GeoJSON; `parseNodeLocation` reads both), plus `name`, `habitat_type`, `elevation_m`, `elevation_unit`, `hardware_type`, `is_active`, `owner_id`, `created_at`, `last_seen_at`, `banner_path`.
 
@@ -112,5 +113,6 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 ### Today and Map: public Listens
 
 - **Source:** `src/pages/MapPage.jsx` (`mobile` section).
-- **Call:** `supabase.from('public_mobile_detections').select('*').order('detected_at', { ascending: false }).limit(50)`.
+- **Call:** `supabase.from('public_mobile_detections').select('*').order('detected_at', { ascending: false }).limit(50)`. This is the portal's read, and the signed-out Today feed uses it as is.
+- **Map (app):** `recentPublicListens(bbox, sinceIso)` (plan Task 14) applies the box and the time before the limit: `.gte('lat', south).lte('lat', north).gte('lon', west).lte('lon', east).gte('detected_at', sinceIso)`, then the same order and `.limit(50)`. Filtering the portal's 50 newest afterwards would drop a matching Listen whenever 50 newer ones lie outside the box. Same view and columns, no new backend object; `lat` and `lon` are the view's 3-decimal values.
 - **Response:** the view's columns (entry 5).
