@@ -69,6 +69,8 @@ Bot severity labels set the defaults; the author makes the final call.
 
 **A fixed finding** is fixed in a new commit (not an amend or rebase of the reported commit), and the thread names that commit. Resolve the thread after the fix.
 
+**At the five-round breaker** of the vendored `subagent-driven-development` skill, this section takes precedence: a ledger ruling does not dispose of a blocking finding. The task stays incomplete until each open blocking finding is fixed, shown pre-existing, or reclassified as above.
+
 **Pre-existing** applies only when the defect is present on the base revision under the same reachable conditions; say so in the thread and link the issue that tracks it. An unchanged line that this PR newly makes reachable is this PR's regression, not pre-existing.
 
 ## Stop rule

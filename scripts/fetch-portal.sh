@@ -35,6 +35,9 @@ fi
 git -C "${work}" checkout -q FETCH_HEAD -- supabase/migrations supabase/functions/storage-upload
 
 mkdir -p "${dest}"
+# Drop the marker first: a refresh that stops partway must not leave a PIN
+# that names files no longer there, or the next session would skip the fetch.
+rm -f "${dest}/PIN"
 rm -rf "${dest}/supabase"
 mkdir -p "${dest}/supabase/functions"
 cp -R "${work}/supabase/migrations" "${dest}/supabase/migrations"

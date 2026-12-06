@@ -371,7 +371,14 @@ functions_ready() {
 
 fake_ready() { exec "${CURL[@]}" -f "${PORTAL_ORIGIN}/health" > /dev/null; }
 
-port_free() { ! "${CURL[@]}" -o /dev/null "$1"; }
+# Free only when the connection is refused (curl exit 7). Any other outcome,
+# including a listener that does not speak HTTP or drops the connection, means
+# something holds the port.
+port_free() {
+  local rc=0
+  "${CURL[@]}" -o /dev/null "$1" || rc=$?
+  [ "${rc}" -eq 7 ]
+}
 
 if [ "${1:-}" = "--fn" ]; then
   shift

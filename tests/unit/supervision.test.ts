@@ -6,6 +6,7 @@
 // is left of them by PID afterwards. Needs bash, node, ps and pgrep; no stack.
 import { execFileSync, spawn, spawnSync } from 'child_process';
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 
@@ -60,7 +61,8 @@ function killSleepers(marker: string) {
 /** A directory holding a `ps` wrapper, to put first on PATH. With
  * PS_FAIL=<text>, a `ps` call whose arguments contain <text> prints nothing and
  * exits 1; with PS_SLOW=<text>, it first sleeps 0.5 s (under spawn-daemon's
- * 800 ms `ps` timeout); with PS_SHIFT=<text>, its
+ * 800 ms `ps` timeout), and with PS_TERM_PARENT=1 as well, sends SIGTERM to the
+ * process that ran it before that sleep; with PS_SHIFT=<text>, its
  * output has each line's trailing year replaced by 1999 (a different start
  * time). Other calls run the real ps. */
 function psShim(dir: string): string {
@@ -73,7 +75,9 @@ function psShim(dir: string): string {
       '#!/bin/sh',
       'case "$*" in',
       `  *"\${PS_FAIL:-@none@}"*) exit 1 ;;`,
-      `  *"\${PS_SLOW:-@none@}"*) sleep 0.5 ;;`,
+      `  *"\${PS_SLOW:-@none@}"*)`,
+      '    if [ -n "${PS_TERM_PARENT:-}" ]; then kill -TERM "$PPID"; fi',
+      '    sleep 0.5 ;;',
       `  *"\${PS_SHIFT:-@none@}"*) '${realPs}' "$@" | sed 's/[0-9][0-9][0-9][0-9]\\( *\\)$/1999\\1/'; exit 0 ;;`,
       'esac',
       `exec '${realPs}' "$@"`,
@@ -493,19 +497,16 @@ describe('spawn-daemon.mjs', () => {
     const pidfile = path.join(dir, 'svc.pid');
     let leader = 0;
     try {
-      // A slow start-time read keeps spawn-daemon between the spawn and the
-      // record for 0.5 s; the TERM lands inside that window.
+      // The start-time read itself sends spawn-daemon a TERM, so the TERM
+      // always lands between the spawn and the record, however this test is
+      // scheduled.
       const bin = psShim(dir);
       const daemon = spawn('node', [SPAWN_DAEMON, pidfile, path.join(dir, 'svc.log'), '--', 'sleep', marker], {
         stdio: 'ignore',
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PS_SLOW: 'lstart=' },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PS_SLOW: 'lstart=', PS_TERM_PARENT: '1' },
       });
       const exited = new Promise<number | null>((resolve) => daemon.on('exit', (code) => resolve(code)));
-      const end = Date.now() + 3000;
-      while (!sleepers(marker).length && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
-      expect(sleepers(marker)).toHaveLength(1);
-      expect(fs.existsSync(pidfile)).toBe(false);
-      daemon.kill('SIGTERM');
+      // 143 comes only from the held-signal path, after the record is written.
       expect(await exited).toBe(143);
 
       const [pid] = fs.readFileSync(pidfile, 'utf8').split('\n');
@@ -541,6 +542,60 @@ describe('spawn-daemon.mjs', () => {
     } finally {
       killSleepers(marker);
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('port_free (stack-body.sh)', () => {
+  // Async spawn, so this process's own listeners can answer while it runs.
+  const portFree = (port: number) =>
+    new Promise<number | null>((resolve) => {
+      const p = spawn('bash', [STACK_BODY, '--fn', 'port_free', `http://127.0.0.1:${port}/health`], {
+        stdio: 'ignore',
+      });
+      p.on('exit', (code) => resolve(code));
+    });
+  const sockets = new Set<net.Socket>();
+  const listen = (onConnection: (s: net.Socket) => void) =>
+    new Promise<net.Server>((resolve) => {
+      const server = net.createServer((s) => {
+        sockets.add(s);
+        s.on('error', () => {}); // curl may reset the connection
+        onConnection(s);
+      });
+      server.listen(0, '127.0.0.1', () => resolve(server));
+    });
+  const portOf = (server: net.Server) => (server.address() as net.AddressInfo).port;
+  // Destroys any connection still open, since close() waits for them all.
+  const close = (server: net.Server) =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      for (const s of sockets) s.destroy();
+      sockets.clear();
+    });
+
+  test('a port nothing listens on is free', async () => {
+    const server = await listen(() => {});
+    const port = portOf(server);
+    await close(server);
+    expect(await portFree(port)).toBe(0);
+  });
+
+  test('a port held by a listener that does not speak HTTP is not free', async () => {
+    const server = await listen((s) => s.end('not http\n'));
+    try {
+      expect(await portFree(portOf(server))).not.toBe(0);
+    } finally {
+      await close(server);
+    }
+  });
+
+  test('a port held by a listener that drops the connection is not free', async () => {
+    const server = await listen((s) => s.destroy());
+    try {
+      expect(await portFree(portOf(server))).not.toBe(0);
+    } finally {
+      await close(server);
     }
   });
 });

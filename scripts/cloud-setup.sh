@@ -91,8 +91,10 @@ check_baseline_rule
 # what it created to the checkout's owner, so a later portal re-fetch or
 # install can replace it.
 if [ "$(id -u)" -eq 0 ]; then
-  owner="$(stat -c '%u:%g' . 2>/dev/null || stat -f '%u:%g' .)"
-  if [ "${owner}" != "0:0" ]; then
+  owner="$(stat -c '%u:%g' . 2>/dev/null || stat -f '%u:%g' . 2>/dev/null || true)"
+  if [ -z "${owner}" ]; then
+    say "warning: could not read the checkout's owner; .portal and node_modules stay root's" >&2
+  elif [ "${owner}" != "0:0" ]; then
     chown -R "${owner}" .portal node_modules \
       || say "warning: could not hand .portal and node_modules to ${owner}" >&2
   fi
