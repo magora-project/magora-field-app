@@ -18,7 +18,7 @@ SUPABASE_CLI_VERSION="2.118.0"
 SUPABASE_CLI_SHA256_amd64="f6089a86fb9d9221c958193a277338daddd6822f706929943812fa32e106c86d"
 SUPABASE_CLI_SHA256_arm64="0cd35fea97c2c93dce8a2cd661311be88c107233946cbe3692566196238859c5"
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${root}"
 
 say() { printf 'cloud-setup: %s\n' "$*"; }

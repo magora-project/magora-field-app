@@ -28,13 +28,19 @@ function sleepers(marker: string): number[] {
   throw new Error(`pgrep failed (status ${r.status}): ${r.stderr || r.error}`);
 }
 
+/** True when `ps` reads the process's state as Z (exited, not yet reaped). */
+const isZombie = (pid: number) =>
+  spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().startsWith('Z');
+
+/** True only for a process that exists and is not a zombie: under a PID 1 that
+ * does not reap orphans, an exited fixture leader stays a zombie. */
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  return !isZombie(pid);
 };
 
 /** Polls briefly, since an orphan killed just now may not be reaped yet. */
@@ -75,6 +81,7 @@ function psShim(dir: string): string {
       '#!/bin/sh',
       'case "$*" in',
       `  *"\${PS_FAIL:-@none@}"*) exit 1 ;;`,
+      `  *"\${PS_TRUNC:-@none@}"*) '${realPs}' "$@" | head -n 1; exit 1 ;;`,
       `  *"\${PS_SLOW:-@none@}"*)`,
       '    if [ -n "${PS_TERM_PARENT:-}" ]; then kill -TERM "$PPID"; fi',
       '    sleep 0.5 ;;',
@@ -211,14 +218,7 @@ describe('stop_recorded (stack-body.sh)', () => {
       ]);
       const leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
       const end = Date.now() + 5000;
-      const alive = () => {
-        try {
-          process.kill(leader, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      };
+      const alive = () => isAlive(leader);
       while (alive() && Date.now() < end) execFileSync('sleep', ['0.1']);
       expect(alive()).toBe(false);
       const [child] = sleepers(marker);
@@ -407,6 +407,103 @@ describe('stop_recorded (stack-body.sh)', () => {
     expect(after.size).toBe(before.size);
   });
 
+  test('never reports a stop done while a member runs, when the process table read fails partway', () => {
+    const marker = newMarker();
+    let leader = 0;
+    try {
+      // The leader exits on TERM; its child ignores TERM and stays in the group.
+      startRecorded(marker);
+      leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
+      const bin = psShim(dir);
+      // The group scan prints one row, then fails: it must not read as "stopped".
+      const r = spawnSync('bash', [STACK_BODY, '--fn', 'stop_recorded', 'svc', `sleep ${marker}`], {
+        stdio: 'ignore',
+        timeout: 30_000,
+        env: { ...process.env, STACK_STATE_DIR: dir, PATH: `${bin}:${process.env.PATH}`, PS_TRUNC: '-A -o pgid=,stat=' },
+      });
+      // Either outcome is sound: the stop ends with the record kept, or it
+      // finishes the group (SIGKILL) before reporting it stopped. Removing the
+      // record while the TERM-ignoring child still runs is the defect.
+      if (r.status === 0) {
+        expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(false);
+        expect(sleepersAfter(marker)).toEqual([]);
+      } else {
+        expect(r.status).toBe(1);
+        expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(true);
+      }
+      expect(fs.readFileSync(path.join(dir, 'session-start.log'), 'utf8')).not.toContain(`(PID ${leader}) stopped`);
+    } finally {
+      if (leader) {
+        try {
+          process.kill(-leader, 'SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+      killSleepers(marker);
+    }
+  });
+
+  test('keeps the record, and fails, when the group of a gone leader cannot be scanned', () => {
+    const marker = newMarker();
+    try {
+      execFileSync('node', [
+        SPAWN_DAEMON,
+        path.join(dir, 'svc.pid'),
+        path.join(dir, 'svc.log'),
+        '--',
+        'bash',
+        '-c',
+        treeScript(marker, 'sleep 1'),
+      ]);
+      const leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
+      const end = Date.now() + 5000;
+      while (isAlive(leader) && Date.now() < end) execFileSync('sleep', ['0.1']);
+      expect(isAlive(leader)).toBe(false);
+      const bin = psShim(dir);
+      const r = spawnSync('bash', [STACK_BODY, '--fn', 'stop_recorded', 'svc', `sleep ${marker}`], {
+        stdio: 'ignore',
+        timeout: 30_000,
+        env: { ...process.env, STACK_STATE_DIR: dir, PATH: `${bin}:${process.env.PATH}`, PS_FAIL: '-A -o pid=,pgid=,stat=' },
+      });
+      expect(r.status).toBe(1);
+      expect(sleepers(marker)).toHaveLength(1);
+      expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(true);
+    } finally {
+      killSleepers(marker);
+    }
+  });
+
+  test('an interrupted stop signals no member while another member cannot be identified', () => {
+    const marker = newMarker();
+    const a = spawn('sleep', [marker], { stdio: 'ignore' });
+    const b = spawn('sleep', [marker], { stdio: 'ignore' });
+    try {
+      const end = Date.now() + 3000;
+      while (sleepers(marker).length < 2 && Date.now() < end) execFileSync('sleep', ['0.1']);
+      const startOf = (pid: number) =>
+        execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+          .replace(/\s+/g, ' ')
+          .trim();
+      fs.writeFileSync(path.join(dir, 'svc.members'), `${a.pid} ${startOf(a.pid!)}\n${b.pid} ${startOf(b.pid!)}\n`);
+      fs.writeFileSync(path.join(dir, 'svc.pid'), `${a.pid}\n${startOf(a.pid!)}\n`);
+      const bin = psShim(dir);
+      // Only b's start time is unreadable; a's identity checks out.
+      const r = spawnSync('bash', [STACK_BODY, '--fn', 'stop_recorded', 'svc', `sleep ${marker}`], {
+        stdio: 'ignore',
+        timeout: 30_000,
+        env: { ...process.env, STACK_STATE_DIR: dir, PATH: `${bin}:${process.env.PATH}`, PS_FAIL: `lstart= -p ${b.pid}` },
+      });
+      expect(r.status).toBe(1);
+      expect(isAlive(a.pid!)).toBe(true);
+      expect(isAlive(b.pid!)).toBe(true);
+      expect(fs.existsSync(path.join(dir, 'svc.members'))).toBe(true);
+    } finally {
+      a.kill('SIGKILL');
+      b.kill('SIGKILL');
+    }
+  });
+
   /** `sleep <marker>` in its own process group, under a parent that never reaps
    * it: once it dies it stays a zombie, as an orphan does under a PID 1 that
    * does not reap (a container). Returns its PID and its parent. */
@@ -428,8 +525,6 @@ describe('stop_recorded (stack-body.sh)', () => {
     execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
       .replace(/\s+/g, ' ')
       .trim();
-  const isZombie = (pid: number) =>
-    spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().startsWith('Z');
   async function untilZombie(pid: number) {
     const end = Date.now() + 3000;
     while (!isZombie(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
@@ -556,6 +651,17 @@ describe('stop_recorded (stack-body.sh)', () => {
       const end = Date.now() + 3000;
       while (!sleepers(marker).length && Date.now() < end) execFileSync('sleep', ['0.1']);
       leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
+      // The kill override below is exported as BASH_FUNC_kill%%, which only
+      // Bash 4.4 and later import; an older bash on PATH would ignore it.
+      const [major, minor] = execFileSync('bash', ['-c', 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], {
+        encoding: 'utf8',
+      })
+        .trim()
+        .split(' ')
+        .map(Number);
+      if (major < 4 || (major === 4 && minor < 4)) {
+        throw new Error(`this test needs Bash 4.4 or later on PATH; found ${major}.${minor}`);
+      }
       const r = spawnSync('bash', [STACK_BODY, '--fn', 'stop_recorded', 'svc', `sleep ${marker}`], {
         stdio: 'ignore',
         timeout: 30_000,
@@ -717,7 +823,7 @@ describe('port_free (stack-body.sh)', () => {
   test('a port held by a listener that does not speak HTTP is not free', async () => {
     const server = await listen((s) => s.end('not http\n'));
     try {
-      expect(await portFree(portOf(server))).not.toBe(0);
+      expect(await portFree(portOf(server))).toBe(1);
     } finally {
       await close(server);
     }
@@ -726,7 +832,7 @@ describe('port_free (stack-body.sh)', () => {
   test('a port held by a listener that drops the connection is not free', async () => {
     const server = await listen((s) => s.destroy());
     try {
-      expect(await portFree(portOf(server))).not.toBe(0);
+      expect(await portFree(portOf(server))).toBe(1);
     } finally {
       await close(server);
     }

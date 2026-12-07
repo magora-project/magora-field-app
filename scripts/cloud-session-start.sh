@@ -43,7 +43,7 @@ if [ -n "${STACK_DEADLINE_SECS:-}" ] && [ "${STACK_DEADLINE_SECS}" -ge 10 ] 2>/d
   DEADLINE_SECS="${STACK_DEADLINE_SECS}"
 fi
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${root}" || { echo "STACK FAILED: cd to repo root"; exit 0; }
 command -v node > /dev/null 2>&1 || { echo "STACK FAILED: node (not installed)"; exit 0; }
 

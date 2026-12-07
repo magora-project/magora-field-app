@@ -42,7 +42,7 @@ PORTAL_ORIGIN="http://127.0.0.1:8787"
 BASELINE="20260625_baseline_prehistory.sql"
 CURL=(curl -s --connect-timeout 2 --max-time 5)
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${root}" || { echo "STACK FAILED: cd to repo root"; exit 0; }
 SELF="${root}/scripts/lib/stack-body.sh"
 BOUNDED=(node "${root}/scripts/lib/bounded.mjs")
@@ -133,11 +133,12 @@ group_members() {
     | awk -v g="$1" '$2 == g && $3 !~ /^Z/ { printf "%s%s", sep, $1; sep = " " }'
 }
 # group_running <pgid>: 0 while the group has a member that is not a zombie,
-# or while its members cannot be read; 1 once it is empty or all zombies.
+# or while its members cannot be read (a failed or empty `ps` read); 1 once it
+# is empty or all zombies.
 group_running() {
   local rows
   kill -0 -- "-$1" 2>/dev/null || return 1
-  rows="$(ps -A -o pgid=,stat= 2>/dev/null)"
+  rows="$(ps -A -o pgid=,stat= 2>/dev/null)" || return 0
   [ -n "${rows}" ] || return 0
   awk -v g="$1" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit !found }' <<< "${rows}"
 }
@@ -262,6 +263,16 @@ finish_interrupted_stop() {
     note "${name}: cannot read ${members}; the interrupted stop is unfinished, and the file is kept for the next run"
     return 1
   fi
+  # Identify every member before signalling any: if one cannot be identified,
+  # nothing is signalled. Each SIGKILL still follows its own fresh check.
+  while read -r m t; do
+    [ -n "${m}" ] && [ -n "${t}" ] || continue
+    member_is "${m}" "${t}"
+    if [ $? -eq 2 ]; then
+      note "${name}: PID ${m} is running but its start time cannot be read; nothing signalled, and ${members} is kept for the next run"
+      return 1
+    fi
+  done <<< "${list}"
   while read -r m t; do
     [ -n "${m}" ] && [ -n "${t}" ] || continue
     if member_is "${m}" "${t}"; then
@@ -316,7 +327,12 @@ stop_recorded_leader() {
     # be its descendant (the group ID may have been reused). Report it, never
     # signal it.
     local left
-    left="$(group_members "${pid}")"
+    # pipefail: a failed `ps` read fails group_members. An unscanned group
+    # must not pass as an empty one.
+    if ! left="$(group_members "${pid}")"; then
+      note "${name} (PID ${pid}) is no longer running, but process group ${pid} cannot be scanned for members left behind; its record is kept for the next run"
+      return 1
+    fi
     if [ -n "${left}" ]; then
       note "${name} (PID ${pid}) is no longer running, but process group ${pid} still has PIDs ${left}; not signalled: with the leader gone they cannot be proven to be its descendants. Stop them yourself if they are."
       LEFTOVER="${LEFTOVER}${LEFTOVER:+; }${name} group ${pid}: PIDs ${left}"
@@ -571,6 +587,9 @@ port_free "${PORTAL_ORIGIN}/health" || fail "port 8787 is in use by a process th
 # The key reaches the fake through its environment, never its arguments.
 (
   export SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY="${SERVICE_ROLE_KEY}"
+  # The fake's port is the one the probes and .env.local use, whatever
+  # FAKE_PORT the calling shell exports (the override is for standalone runs).
+  export FAKE_PORT="${PORTAL_ORIGIN##*:}"
   start_daemon fake node scripts/fakes/server.mjs
 ) || fail "start fake server"
 SERVICE_ROLE_KEY=""

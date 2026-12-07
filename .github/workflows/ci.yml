@@ -39,11 +39,12 @@ jobs:
       # and fetches the pinned portal migrations and storage-upload function.
       - run: bash scripts/cloud-setup.sh
       # CI=true makes the session script start the stack. It always exits 0, so
-      # the job checks its result line.
+      # the job checks its result. The LAST line decides: a deadline that fires
+      # after the body prints STACK READY appends STACK FAILED.
       - name: Start the local stack
         run: |
           bash scripts/cloud-session-start.sh | tee "${RUNNER_TEMP}/stack.out"
-          grep -qx 'STACK READY' "${RUNNER_TEMP}/stack.out"
+          [ "$(tail -n 1 "${RUNNER_TEMP}/stack.out")" = 'STACK READY' ]
       - run: npm run test:contract
       - name: Stack logs
         if: failure()

@@ -9,7 +9,7 @@ set -euo pipefail
 
 PORTAL_REPO="https://github.com/magora-project/magora-portal.git"
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${1:?usage: scripts/fetch-portal.sh <dest>}"
 
 pin="$(tr -d '[:space:]' < "${root}/portal-pin.txt")"

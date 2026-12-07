@@ -34,6 +34,8 @@ The vendored `subagent-driven-development` skill is upstream's, unchanged, and n
 
 An implementer subagent that changes anything during its self-review commits that change before it reports. The review package covers `BASE..HEAD` only, so an uncommitted correction would never reach the reviewer.
 
+The skill's `task-brief` extracts only the task, while its dispatch rules keep exact values in the brief alone. So the controller appends the plan's `## Global Constraints` section, verbatim, to each brief file before dispatching it: every exact value the implementer needs is then in the brief.
+
 ## Depth labels
 
 `AGENTS.md` carries the table. Exactly one per PR. The label is a floor: a PR that touches recording, upload, auth, or the harness (every path the `AGENTS.md` table lists under `subtle-correctness`) is `subtle-correctness` whatever label it carries.
