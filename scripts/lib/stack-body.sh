@@ -15,9 +15,9 @@
 #      no-op when the stack is down) and `supabase start`: a fresh, empty stack
 #      with the current supabase/config.toml, whether or not one was running;
 #   3. into that fresh database, applies the schema (the pinned portal
-#      migrations, baseline first, when the pin has
-#      20260625_baseline_prehistory.sql; otherwise supabase/contract-schema.sql),
-#      then supabase/seed.sql. So every run starts from the same seeded state;
+#      migrations, baseline first; a pin without
+#      20260625_baseline_prehistory.sql fails this step), then
+#      supabase/seed.sql. So every run starts from the same seeded state;
 #   4. writes .env.local from `supabase status` (the local stack's throwaway keys);
 #   5. starts `supabase functions serve storage-upload` (the pinned function) and
 #      scripts/fakes/server.mjs in the background, each in its own session
@@ -501,9 +501,9 @@ apply_schema() {
       run_step "apply ${f##*/}" 60 bash "${SELF}" --fn psql_file "${f}"
     done
   else
-    [ -f supabase/contract-schema.sql ] || fail "apply schema (no baseline at the pin and no contract-schema.sql)"
-    note "schema: supabase/contract-schema.sql (the pin has no ${BASELINE})"
-    run_step "apply schema" 60 bash "${SELF}" --fn psql_file supabase/contract-schema.sql
+    # Spec §4.2: supabase/contract-schema.sql is gone, so a pin without the
+    # baseline is refused (scripts/cloud-setup.sh refuses it as well).
+    fail "apply schema (the pin has no ${BASELINE})"
   fi
 }
 

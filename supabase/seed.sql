@@ -43,11 +43,11 @@ values ('10000000-0000-4000-8000-000000000001', 'fieldtest', 'Field Test');
 insert into public.nodes (id, name, hardware_type, location, elevation_m, elevation_unit, habitat_type, is_active)
 values
   ('20000000-0000-4000-8000-000000000001', 'Cottonwood Wash', 'pi',
-   'SRID=4326;POINT(-103.2510 29.2480)'::geography, 2200, 'ft', 'Riparian', true),
+   'SRID=4326;POINT(-103.2510 29.2480)'::geometry, 2200, 'ft', 'Riparian', true),
   ('20000000-0000-4000-8000-000000000002', 'Mesa Trail post', 'pi',
-   'SRID=4326;POINT(-103.1980 29.3110)'::geography, 3400, 'ft', 'Desert', true),
+   'SRID=4326;POINT(-103.1980 29.3110)'::geometry, 3400, 'ft', 'Desert', true),
   ('20000000-0000-4000-8000-000000000003', 'Spruce Gulch post', 'pi',
-   'SRID=4326;POINT(-105.5900 39.6300)'::geography, 9800, 'ft', 'Alpine', true);
+   'SRID=4326;POINT(-105.5900 39.6300)'::geometry, 9800, 'ft', 'Alpine', true);
 
 -- ── Species: every species seeded below ─────────────────────────────────────
 insert into public.species (id, common_name, scientific_name)
