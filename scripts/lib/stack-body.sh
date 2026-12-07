@@ -421,9 +421,14 @@ start_daemon() {
 docker_up() { exec docker info > /dev/null 2>&1; }
 
 # psql_file <file>: applies one SQL file inside the stack's Postgres container,
-# stopping on the first error. Needs no psql on the host.
+# in one transaction, stopping on the first error. Needs no psql on the host.
+# The transaction matches the portal's applier (scripts/db/apply-migrations.mjs
+# at the pin wraps each file in one): the baseline's `set local` and
+# transaction-local search_path rely on it. A file that opens and commits its
+# own transaction (20260727) still runs as one: psql only warns about the
+# nested BEGIN and the extra COMMIT.
 psql_file() {
-  exec docker exec -i "${DB_CONTAINER}" psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres < "$1"
+  exec docker exec -i "${DB_CONTAINER}" psql -v ON_ERROR_STOP=1 -q -1 -U postgres -d postgres < "$1"
 }
 
 # Its stdout lists the stack's keys, so only stderr goes to the log.

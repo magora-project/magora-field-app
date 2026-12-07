@@ -96,6 +96,36 @@ describe('Listen contract', () => {
     expect(rows[0].species[0].common_name).toBe('Cactus Wren');
   });
 
+  test('an owner insert that is not a fresh pending draft is refused', async () => {
+    // RLS `insert own detections` (portal 20261206): no species, insight or post on insert.
+    const id = randomUUID();
+    const { error } = await db.from('mobile_detections').insert({
+      id,
+      user_id: uid,
+      lat: 29.25,
+      lon: -103.25,
+      status: 'pending',
+      species: [{ common_name: 'Cactus Wren', scientific_name: 'Campylorhynchus brunneicapillus', confidence: 0.9 }],
+      published: false,
+    });
+    expect(error?.code).toBe('42501');
+    const { data } = await serviceClient().from('mobile_detections').select('id').eq('id', id);
+    expect(data).toEqual([]);
+  });
+
+  test('an owner update of any column but published is refused', async () => {
+    // `authenticated` holds UPDATE on `published` only (portal 20261206).
+    const id = await createCompleteDraft(session);
+    const before = await serviceClient().from('mobile_detections').select('range_status').eq('id', id).single();
+    expect(before.error).toBeNull();
+
+    const { error } = await db.from('mobile_detections').update({ range_status: 'plausible', published: true }).eq('id', id);
+    expect(error?.code).toBe('42501');
+
+    const after = await serviceClient().from('mobile_detections').select('range_status, published').eq('id', id).single();
+    expect(after.data).toEqual({ range_status: before.data?.range_status, published: false });
+  });
+
   test('discard deletes own draft', async () => {
     // The app's discard: a complete Listen the user chose not to post.
     const id = await createCompleteDraft(session);

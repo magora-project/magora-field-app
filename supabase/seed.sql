@@ -60,10 +60,10 @@ values
   ('40000000-0000-4000-8000-000000000006', 'Steller''s Jay',       'Cyanocitta stelleri');
 
 -- ── Range allowlist ─────────────────────────────────────────────────────────
--- The range-validity gate (contract-schema.sql, from portal 20260720/20260722)
--- sets range_status itself in BEFORE triggers: on every detections insert, and
--- on every mobile_detections insert or update of species, lat or lon. A value
--- written here would be overwritten. A row is 'plausible' only when
+-- The range-validity gate (portal 20260720/20260722, mobile_detections trigger
+-- as 20261206 redefines it) sets range_status itself in BEFORE triggers: on
+-- every detections insert, and on every mobile_detections insert or update. A
+-- value written here would be overwritten. A row is 'plausible' only when
 -- range_allowlist lists its species for its ~0.5° cell; a cell with no rows
 -- leaves it 'unchecked'. That is how the portal makes rows plausible, so the
 -- seed does the same, for its two cells (both Big Bend nodes share one), keyed

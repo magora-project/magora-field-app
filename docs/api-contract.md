@@ -2,7 +2,7 @@
 
 What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs/2026-11-21-field-app-design.md`). The app adds no backend: every call here is one the portal already makes.
 
-**Portal commit:** every source below was read from magora-portal at `768bd2f9a7e94c7afd8ee298e2be2f253fab7492`, the value of `portal-pin.txt`. Moving the pin means re-reading each source and updating this file in the same PR.
+**Portal commit:** every source below was read from magora-portal at `02ec7af9738f8341d2c0b3a482fc602c4213cd0a`, the value of `portal-pin.txt`. Moving the pin means re-reading each source and updating this file in the same PR.
 
 `SUPABASE_URL`, the anon key and `PORTAL_ORIGIN` are the app's build-time settings (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_PORTAL_ORIGIN`). Locally they point at the local stack and the fake (`scripts/cloud-session-start.sh`).
 
@@ -29,7 +29,8 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 - **Source:** `src/lib/listenQueue.js` (`syncQueuedListen`); `supabase/migrations/20260628_listen_phase1_mobile_detections.sql`, `20260701_listen_consent_published.sql`.
 - **Call:** `supabase.from('mobile_detections').insert({...})`, as the signed-in user, after the upload succeeds.
 - **Request:** `id` (client uuid), `user_id` (= auth uid; RLS `insert own detections` checks it), `lat`, `lon` (both `not null`), `status: 'pending'`, `audio_path` (the upload's `path`), `device_info` (jsonb; the portal stores `tz_offset` in it), `detected_at` (`not null default now()`: send the recording's time, or omit it for the insert time; never `null`), `habitat_type`, `canopy_cover`, `water_present`, `disturbance_level`, `observer_notes` (all nullable), `synced_at`, `published: false`.
-- **Response:** `{ error }`. A unique violation on `id` means the row already exists.
+- **Policy:** RLS `insert own detections` (as `20261206_mobile_detections_owner_writes.sql` redefines it) admits only a fresh draft: `auth.uid() = user_id`, `status = 'pending'`, `species` null, `insight` null and `published = false`. So the app never sends `species` or `insight`, and posts only through entry 5.
+- **Response:** `{ error }`. A unique violation on `id` means the row already exists; a row the policy rejects gives Postgres `42501`.
 - The `mobile_detections_enqueue` trigger sends `{ detection_id, audio_path, user_id }` to the pgmq queue `audio_inference` when a row is inserted with `status = 'pending'` and a non-null `audio_path`.
 
 ## 4. Result
@@ -39,13 +40,13 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 - **Response:** `status` is `pending`, `processing`, `complete` or `failed`. On `complete`, `species` is `[{ common_name, scientific_name, confidence }]`.
 - **Local:** `scripts/fakes/server.mjs` drains the queue every 2 s. Audio filename `fail-*` gives `failed`; `hold-*` stays `pending`; any other gives `complete` with one Cactus Wren (confidence 0.82). These prefixes are a local test hook, not part of the contract: the app always names its file `<listen id>.<ext>` and so always gets `complete` from the fake; tests that need `failed` or `pending` name the audio themselves.
 - **`audio_path` after inference:** the real worker nulls `audio_path` once it has run inference (the column comment in `20260628_listen_phase1_mobile_detections.sql`: "temp Storage path, nulled by the worker after inference"). The fake does **not** null it. (`resetListens()` in `tests/contract/stack.ts` does not depend on it: it lists the objects in the local `temp-audio` bucket and removes them.) So the app must not rely on `audio_path` being null (or set) after `complete` or `failed`.
-- **Range gate:** the worker's species update fires the `zzz_gate_mobile_detection_range` trigger (`20260720_range_validity_gate.sql`, `is_plausible` as `20260722_range_gate_precision.sql` redefines it), which sets `range_status` to `plausible`, `unchecked` or `quarantined`. The app never writes `range_status`.
+- **Range gate:** the `zzz_gate_mobile_detection_range` trigger (`20260720_range_validity_gate.sql`; `is_plausible` as `20260722_range_gate_precision.sql` redefines it; trigger and `gate_mobile_detection_range` as `20261206_mobile_detections_owner_writes.sql` redefines them) runs before every insert and update of the row, including the worker's species update and the owner's post, and sets `range_status` to `plausible`, `unchecked` or `quarantined` and `range_checked_at` to the write time. It matches the primary species by name trimmed and lower-cased. The app never writes `range_status`, and cannot: owners may update only `published` (entry 5).
 
 ## 5. Post (consent) and discard
 
-- **Source:** `supabase/migrations/20260701_listen_consent_published.sql`; the view's current definition is in `20260720_range_validity_gate.sql` (section 7).
-- **Post:** `supabase.from('mobile_detections').update({ published: true }).eq('id', id)` as the owner (RLS `update own detections`).
-- **Public read:** `public_mobile_detections` (anon and authenticated) has `id, detected_at, lat, lon` (rounded to 3 decimals), `species, habitat_type, canopy_cover, water_present, disturbance_level, insight, listener_handle, tz_offset`, only for rows with `status = 'complete'`, `published = true` and `range_status <> 'quarantined'`.
+- **Source:** `supabase/migrations/20260701_listen_consent_published.sql`, `20261206_mobile_detections_owner_writes.sql` (the owner's column grant, and the view's current definition, section 4: `20260720_range_validity_gate.sql` section 7 with only `tz_offset` changed).
+- **Post:** `supabase.from('mobile_detections').update({ published: true }).eq('id', id)` as the owner (RLS `update own detections`). `authenticated` holds UPDATE on the `published` column only, so an update that names any other column fails with Postgres `42501`. The update re-runs the range gate (entry 4).
+- **Public read:** `public_mobile_detections` (anon and authenticated) has `id, detected_at, lat, lon` (rounded to 3 decimals), `species, habitat_type, canopy_cover, water_present, disturbance_level, insight, listener_handle, tz_offset`, only for rows with `status = 'complete'`, `published = true` and `range_status <> 'quarantined'`. `tz_offset` is `device_info ->> 'tz_offset'` as an integer when it is a whole number from -840 to 720, else null.
 - **Discard:** `supabase.from('mobile_detections').delete().eq('id', id)` as the owner (RLS `delete own detections`).
 
 ## 6. Insight
@@ -84,7 +85,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 
 ### Listener profile (needed to follow a place)
 
-- **Source:** `src/lib/listener.js` (`getListenerByUser`, `createListener`, `validateHandle`, `RESERVED_HANDLES`), `src/components/HandlePrompt.jsx` (`submit`: normalization and the `23505` message), `supabase/migrations/20260703_listener_profiles.sql` (the table, its `handle` check and RLS). Read at `768bd2f9a7e94c7afd8ee298e2be2f253fab7492`.
+- **Source:** `src/lib/listener.js` (`getListenerByUser`, `createListener`, `validateHandle`, `RESERVED_HANDLES`), `src/components/HandlePrompt.jsx` (`submit`: normalization and the `23505` message), `supabase/migrations/20260703_listener_profiles.sql` (the table, its `handle` check and RLS). Read at `02ec7af9738f8341d2c0b3a482fc602c4213cd0a`.
 - **`myListener(userId)`** mirrors `getListenerByUser`: `supabase.from('listeners').select('*').eq('id', userId).maybeSingle()`. Returns the row, or `null` when there is none (the portal also returns `null` on an error).
 - **`claimHandle(userId, handle)`** mirrors `createListener` as `HandlePrompt` calls it: `supabase.from('listeners').insert({ id: userId, handle, display_name: null }).select().single()` (`.select()` because inserts return no row by default). The portal sends the trimmed display name or `null`; the app's `claimHandle(userId, handle)` takes no name, so it sends `null`. It throws the Postgres error. `23505` (unique violation) means the handle is taken; the portal shows "That handle is already taken. Try another." RLS `insert own listener` requires `id = auth.uid()`.
 - **Handle rules** (`validateHandle`, applied to `handle.toLowerCase().trim()` before the insert):
@@ -96,7 +97,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 
 ### Today: followed places
 
-- **Source:** `src/pages/MapPage.jsx` (the Following tab: `journal_follows` `select('node_id')`, then `detections.filter(d => followedSet.has(d.node_id))`; the `detections` section's filters), `src/lib/journalFollows.js`, `supabase/migrations/20260710_journal_follows.sql`. Read at `768bd2f9a7e94c7afd8ee298e2be2f253fab7492`.
+- **Source:** `src/pages/MapPage.jsx` (the Following tab: `journal_follows` `select('node_id')`, then `detections.filter(d => followedSet.has(d.node_id))`; the `detections` section's filters), `src/lib/journalFollows.js`, `supabase/migrations/20260710_journal_follows.sql`. Read at `02ec7af9738f8341d2c0b3a482fc602c4213cd0a`.
 - **Call, in order:**
   1. `supabase.from('journal_follows').select('node_id')` (RLS returns only the caller's rows) → `nodeIds`. With no follows, stop: the feed is empty (an empty `.in()` is not sent).
   2. `supabase.from('detections').select('*, species(guild, migratory_status, indicator_status, sensitivity_flag)').in('node_id', nodeIds).gte('confidence', MIN_CONFIDENCE).or('range_status.is.null,range_status.neq.quarantined').gte('detected_at', since).order('detected_at', { ascending: false }).limit(50)`, where `since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()`.
@@ -105,7 +106,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 
 ### Journal: my Listens (own rows)
 
-- **Source:** RLS `select own detections` (`supabase/migrations/20260628_listen_phase1_mobile_detections.sql`, `using (auth.uid() = user_id)`); the portal's own-row read in `src/components/ListenModal.jsx` (`supabase.from('mobile_detections').select('*').eq('id', id).single()`). Read at `768bd2f9a7e94c7afd8ee298e2be2f253fab7492`.
+- **Source:** RLS `select own detections` (`supabase/migrations/20260628_listen_phase1_mobile_detections.sql`, `using (auth.uid() = user_id)`); the portal's own-row read in `src/components/ListenModal.jsx` (`supabase.from('mobile_detections').select('*').eq('id', id).single()`). Read at `02ec7af9738f8341d2c0b3a482fc602c4213cd0a`.
 - **Call:** `supabase.from('mobile_detections').select('id, detected_at, lat, lon, status, species, published, habitat_type, canopy_cover, water_present, disturbance_level, observer_notes, insight, range_status').eq('user_id', userId).order('detected_at', { ascending: false }).limit(100)`, as the signed-in user.
 - **Response:** the user's own rows only, drafts (`published = false`) and posts alike, newest first. Another user's rows never come back (RLS).
 - **Difference from the portal:** the portal's journal (`src/pages/JournalPage.jsx`) reads `public_mobile_detections` by `listener_handle`, so it shows posted Listens only. The app reads the base table under the owner policy, the same table and policy as the Result poll (entry 4); no new backend object. The limit of 100 is JournalPage's.

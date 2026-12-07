@@ -3,8 +3,8 @@
 # the Supabase CLI's defaults (CLI pinned to 2.118.0 in scripts/cloud-setup.sh).
 #
 # The schema is NOT applied from supabase/migrations: the session script applies
-# the pinned portal migrations, or supabase/contract-schema.sql until the portal's
-# baseline lands, and then supabase/seed.sql. So db.seed is off here.
+# the pinned portal migrations (baseline first), or supabase/contract-schema.sql
+# at a pin without the baseline, and then supabase/seed.sql. So db.seed is off here.
 project_id = "magora-field-app"
 
 [api]
