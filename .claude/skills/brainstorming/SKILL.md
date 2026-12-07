@@ -43,7 +43,7 @@ Read the spec once with fresh eyes and fix inline:
 
 ## Spec review
 
-Have a reviewer subagent from a different model read the spec fresh (a Codex or Gemini reviewer where one is available, else a fresh Claude subagent with no context from this session), and fix what it finds. An empty reviewer reply is an unrun review, not a pass; say so in the PR. Fix findings inline. What blocks and what is a nit is in `.claude/rules/process.md` under `## What blocks`; after two rounds where the new findings all sit in the previous round's fixes, apply `## Stop rule`. Review again after any change to the spec.
+Have a reviewer subagent read the spec fresh, chosen by the spec author's vendor as in `.claude/rules/process.md` `## Review dispatch` (Claude-written: a Codex or Gemini reviewer where one is available, else a fresh Claude subagent with no context from this session; Codex-written: Opus or Fable), and fix what it finds. An empty reviewer reply is an unrun review, not a pass; say so in the PR. Fix findings inline. What blocks and what is a nit is in `.claude/rules/process.md` under `## What blocks`; after two rounds where the new findings all sit in the previous round's fixes, apply `## Stop rule`. Review again after any change to the spec.
 
 ## After approval
 

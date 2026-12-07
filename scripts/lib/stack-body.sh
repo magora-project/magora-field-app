@@ -112,9 +112,34 @@ wait_for() {
 # time and its command still match, checked immediately before each signal.
 start_time_of() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
 command_of() { ps -o command= -p "$1" 2>/dev/null; }
-# group_members <pgid>: PIDs in that process group, space-separated.
+# Zombies: a process that has exited but is not yet reaped keeps its PID, its
+# group and (on Linux) a readable start time, and on Linux `kill -0` still
+# reaches it. Under a PID 1 that does not reap orphans (some containers) it
+# stays that way, so every check that asks "is it still running" leaves zombies
+# out. Checks that ask "is this PID still that process" before a signal do not.
+#
+# is_zombie <pid>: 0 only when `ps` reads the process's state as Z. A state that
+# cannot be read is not a zombie, so it is still treated as running.
+is_zombie() {
+  case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in
+    Z*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# group_members <pgid>: PIDs in that process group that are not zombies,
+# space-separated.
 group_members() {
-  ps -A -o pid=,pgid= 2>/dev/null | awk -v g="$1" '$2 == g { printf "%s%s", sep, $1; sep = " " }'
+  ps -A -o pid=,pgid=,stat= 2>/dev/null \
+    | awk -v g="$1" '$2 == g && $3 !~ /^Z/ { printf "%s%s", sep, $1; sep = " " }'
+}
+# group_running <pgid>: 0 while the group has a member that is not a zombie,
+# or while its members cannot be read; 1 once it is empty or all zombies.
+group_running() {
+  local rows
+  kill -0 -- "-$1" 2>/dev/null || return 1
+  rows="$(ps -A -o pgid=,stat= 2>/dev/null)"
+  [ -n "${rows}" ] || return 0
+  awk -v g="$1" '$1 == g && $2 !~ /^Z/ { found = 1 } END { exit !found }' <<< "${rows}"
 }
 # signal_target <pid>: "-<pid>" (its whole process group) when the process leads
 # its own group, as spawn-daemon.mjs starts it, so helpers it spawned stop with
@@ -151,7 +176,8 @@ is_recorded() {
 # stop_recorded <name> <expected command fragment>
 # Stops the process a previous run recorded in .stack/<name>.pid, only if it is
 # still that process. A PID file without a start time is never signalled.
-# Never stops anything by name.
+# Never stops anything by name. Anything at the PID file's path counts as a
+# record: one that cannot be read, or holds no PID, is kept and the stop fails.
 #
 # Each signal is sent straight after an is_recorded check, with no sleep
 # between them. A window remains between the check (two `ps` reads) and the
@@ -166,7 +192,7 @@ is_recorded() {
 stop_recorded() {
   local name="$1"
   finish_interrupted_stop "${name}" || return 1
-  [ -f "${STATE}/${name}.pid" ] || return 0
+  [ -e "${STATE}/${name}.pid" ] || [ -L "${STATE}/${name}.pid" ] || return 0
   # A non-zero return means nothing was signalled: keep the record for a retry,
   # and pass the failure on (see stop_previous).
   stop_recorded_leader "$@" || return 1
@@ -206,11 +232,13 @@ record_members() {
   return 1
 }
 
-# member_is <pid> <start time>: 0 if <pid> is still the process started then;
-# 1 if not (gone, or a different start time); 2 if that cannot be told,
-# because the start-time read came back empty while the PID is alive.
+# member_is <pid> <start time>: 0 if <pid> is still the process started then,
+# and running; 1 if not (gone, a zombie, or a different start time); 2 if that
+# cannot be told, because the start-time read came back empty while the PID is
+# alive.
 member_is() {
   local now
+  is_zombie "$1" && return 1
   now="$(start_time_of "$1")"
   if [ -z "${now}" ]; then
     kill -0 "$1" 2>/dev/null && return 2
@@ -266,12 +294,21 @@ finish_interrupted_stop() {
 # stop_recorded_leader <name> <expected command fragment>: the stop itself,
 # from .stack/<name>.pid. Leaves both files for stop_recorded to remove.
 stop_recorded_leader() {
-  local name="$1" expect="$2" pidfile="${STATE}/$1.pid" pid started i
-  pid="$(sed -n 1p "${pidfile}" | tr -cd '0-9')"
-  started="$(sed -n 2p "${pidfile}")"
-  [ -n "${pid}" ] || { note "not stopping ${name}: PID file has no PID"; return 0; }
-  if [ -z "$(start_time_of "${pid}")" ]; then
-    if kill -0 "${pid}" 2>/dev/null; then
+  local name="$1" expect="$2" pidfile="${STATE}/$1.pid" pid started i record
+  # Read once: a record that cannot be read must not pass as an empty one.
+  if ! record="$(cat -- "${pidfile}" 2>/dev/null)"; then
+    note "not stopping ${name}: cannot read ${pidfile}; it is kept for the next run"
+    return 1
+  fi
+  pid="$(sed -n 1p <<< "${record}" | tr -cd '0-9')"
+  started="$(sed -n 2p <<< "${record}")"
+  if [ -z "${pid}" ]; then
+    note "not stopping ${name}: ${pidfile} holds no PID; it is kept for the next run"
+    return 1
+  fi
+  # A zombie leader has exited: it is handled as gone.
+  if is_zombie "${pid}" || [ -z "$(start_time_of "${pid}")" ]; then
+    if ! is_zombie "${pid}" && kill -0 "${pid}" 2>/dev/null; then
       note "not stopping ${name} (PID ${pid}): it is running but its start time cannot be read; its record is kept for the next run"
       return 1
     fi
@@ -340,13 +377,14 @@ stop_recorded_leader() {
 }
 
 # target_alive <target> <pid> <start time> <command fragment>: for a group target
-# ("-<pid>"), true while the group has any member; for a bare PID, true while
-# that PID is still the recorded process.
+# ("-<pid>"), true while the group has any member that is not a zombie; for a
+# bare PID, true while that PID is still the recorded process and not a zombie.
 target_alive() {
   case "$1" in
-    -*) kill -0 -- "$1" 2>/dev/null ;;
+    -*) group_running "${1#-}" ;;
     # Unreadable (2) counts as alive: the stop then ends keeping the record.
     *)
+      is_zombie "$2" && return 1
       is_recorded "$2" "$3" "$4"
       [ $? -ne 1 ]
       ;;

@@ -392,6 +392,86 @@ describe('stop_recorded (stack-body.sh)', () => {
     }
   });
 
+  test.each([
+    ['cannot be read', () => fs.mkdirSync(path.join(dir, 'svc.pid'))],
+    ['holds no PID', () => fs.writeFileSync(path.join(dir, 'svc.pid'), '')],
+  ])('keeps the record, and fails, when the PID file %s', (_what, make) => {
+    // A directory stands in for an unreadable file: reading it fails for any
+    // user, root included.
+    make();
+    const before = fs.statSync(path.join(dir, 'svc.pid'));
+    const r = stopRecorded(newMarker());
+    expect(r.status).toBe(1);
+    const after = fs.statSync(path.join(dir, 'svc.pid'));
+    expect(after.isDirectory()).toBe(before.isDirectory());
+    expect(after.size).toBe(before.size);
+  });
+
+  /** `sleep <marker>` in its own process group, under a parent that never reaps
+   * it: once it dies it stays a zombie, as an orphan does under a PID 1 that
+   * does not reap (a container). Returns its PID and its parent. */
+  async function startUnreaped(marker: string) {
+    const parent = spawn('bash', ['-c', `set -m; sleep ${marker} & echo $!; exec sleep 30`], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const pid = await new Promise<number>((resolve, reject) => {
+      let out = '';
+      parent.stdout!.on('data', (d) => {
+        out += d;
+        if (out.includes('\n')) resolve(Number(out.trim()));
+      });
+      parent.on('exit', () => reject(new Error('the unreaping parent exited early')));
+    });
+    return { pid, parent };
+  }
+  const startTime = (pid: number) =>
+    execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+      .replace(/\s+/g, ' ')
+      .trim();
+  const isZombie = (pid: number) =>
+    spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim().startsWith('Z');
+  async function untilZombie(pid: number) {
+    const end = Date.now() + 3000;
+    while (!isZombie(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    expect(isZombie(pid)).toBe(true);
+  }
+
+  test('a stopped group whose members are all zombies counts as stopped', async () => {
+    const marker = newMarker();
+    const { pid, parent } = await startUnreaped(marker);
+    try {
+      fs.writeFileSync(path.join(dir, 'svc.pid'), `${pid}\n${startTime(pid)}\n`);
+      const r = stopRecorded(marker);
+      // The parent never reaped it: the case under test held.
+      expect(isZombie(pid)).toBe(true);
+      expect(r.status).toBe(0);
+      expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'svc.members'))).toBe(false);
+    } finally {
+      parent.kill('SIGKILL');
+      killSleepers(marker);
+    }
+  });
+
+  test('an interrupted stop whose listed members are all zombies is finished', async () => {
+    const marker = newMarker();
+    const { pid, parent } = await startUnreaped(marker);
+    try {
+      const started = startTime(pid);
+      fs.writeFileSync(path.join(dir, 'svc.pid'), `${pid}\n${started}\n`);
+      fs.writeFileSync(path.join(dir, 'svc.members'), `${pid} ${started}\n`);
+      process.kill(pid, 'SIGKILL');
+      await untilZombie(pid);
+      const r = stopRecorded(marker);
+      expect(r.status).toBe(0);
+      expect(fs.existsSync(path.join(dir, 'svc.pid'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'svc.members'))).toBe(false);
+    } finally {
+      parent.kill('SIGKILL');
+      killSleepers(marker);
+    }
+  });
+
   const killGroup = (leader: number) => {
     if (!leader) return;
     try {
