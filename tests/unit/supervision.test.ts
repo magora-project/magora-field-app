@@ -19,6 +19,20 @@ jest.setTimeout(40_000);
 
 const newMarker = () => String(700000 + Math.floor(Math.random() * 200000));
 
+/** The `bash` on PATH, as [major, minor]. */
+const [BASH_MAJOR, BASH_MINOR] = execFileSync('bash', ['-c', 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], {
+  encoding: 'utf8',
+})
+  .trim()
+  .split(' ')
+  .map(Number);
+/** Only Bash 4.4 and later import a function exported as BASH_FUNC_name%%. */
+const BASH_IMPORTS_FUNCTIONS = BASH_MAJOR > 4 || (BASH_MAJOR === 4 && BASH_MINOR >= 4);
+/** For a test that needs exported functions: on an older bash it is reported
+ * as skipped, never as passed. In CI it always runs, so it fails there rather
+ * than skips. */
+const testNeedingExportedFunctions = BASH_IMPORTS_FUNCTIONS || process.env.CI ? test : test.skip;
+
 /** PIDs of running `sleep <marker>` processes. Throws if pgrep itself fails, so
  * a broken probe never reads as "no process left". */
 function sleepers(marker: string): number[] {
@@ -633,7 +647,7 @@ describe('stop_recorded (stack-body.sh)', () => {
     }
   });
 
-  test('keeps the record, and fails, when the group survives SIGKILL', () => {
+  testNeedingExportedFunctions('keeps the record, and fails, when the group survives SIGKILL', () => {
     const marker = newMarker();
     let leader = 0;
     try {
@@ -653,14 +667,8 @@ describe('stop_recorded (stack-body.sh)', () => {
       leader = Number(fs.readFileSync(path.join(dir, 'svc.pid'), 'utf8').split('\n')[0]);
       // The kill override below is exported as BASH_FUNC_kill%%, which only
       // Bash 4.4 and later import; an older bash on PATH would ignore it.
-      const [major, minor] = execFileSync('bash', ['-c', 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], {
-        encoding: 'utf8',
-      })
-        .trim()
-        .split(' ')
-        .map(Number);
-      if (major < 4 || (major === 4 && minor < 4)) {
-        throw new Error(`this test needs Bash 4.4 or later on PATH; found ${major}.${minor}`);
+      if (!BASH_IMPORTS_FUNCTIONS) {
+        throw new Error(`this test needs Bash 4.4 or later on PATH; found ${BASH_MAJOR}.${BASH_MINOR}`);
       }
       const r = spawnSync('bash', [STACK_BODY, '--fn', 'stop_recorded', 'svc', `sleep ${marker}`], {
         stdio: 'ignore',
