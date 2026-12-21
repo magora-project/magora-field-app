@@ -153,8 +153,9 @@ const server = http.createServer((req, res) => {
       send(res, 405, { error: 'POST only' });
       return;
     }
-    // A client that drops mid-body makes `req` emit 'error'; without a
-    // listener that would crash the fake.
+    // Logs a client that drops mid-body. Node emits 'error' on an aborted
+    // request only when a listener is attached (checked on Node 22 and 24), so
+    // other routes, with none, do not crash on an abort either.
     req.on('error', (err) => log(`fake: /api/insight request error: ${err.message}`));
     req.resume();
     req.on('end', () => send(res, 200, { insight: CANNED_INSIGHT }));

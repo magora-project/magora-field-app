@@ -167,6 +167,23 @@ export async function listTestAudio(): Promise<string[]> {
 }
 
 /**
+ * Throws unless `admin` reaches this repo's seeded stack: all seven seeded
+ * Listens must be there. The stack's ports and its service-role key are the
+ * same for every local Supabase on this machine, so a loopback URL that
+ * answers is not enough. Another project's stack on those ports would take
+ * resetListens's deletes. This read runs before any of them.
+ */
+export async function assertFieldStack(admin: SupabaseClient): Promise<void> {
+  const notOurs = (why: string) =>
+    new Error(`${supabaseUrl()} is not this repo's local stack (${why}): ${NOT_STARTED}`);
+  const { data, error } = await admin.from('mobile_detections').select('id').in('id', SEEDED_LISTEN_IDS);
+  if (error) throw notOurs(error.message);
+  if ((data ?? []).length !== SEEDED_LISTEN_IDS.length) {
+    throw notOurs(`${(data ?? []).length} of ${SEEDED_LISTEN_IDS.length} seeded Listens found`);
+  }
+}
+
+/**
  * Deletes every Listen the tests made (every mobile_detections row that is not
  * seeded), and every object in temp-audio. The seed puts no audio in the
  * bucket, so every object there was uploaded by a test, including uploads that
@@ -174,6 +191,7 @@ export async function listTestAudio(): Promise<string[]> {
  */
 export async function resetListens(): Promise<void> {
   const admin = serviceClient();
+  await assertFieldStack(admin);
   const paths = await listTestAudio();
   if (paths.length) {
     const removed = await admin.storage.from(AUDIO_BUCKET).remove(paths);

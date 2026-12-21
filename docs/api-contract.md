@@ -66,7 +66,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 - **Map:** `supabase.from('nodes').select('*, detections!inner(id)').eq('detections.range_status', 'plausible').limit(1, { foreignTable: 'detections' })`. A node is listed only once it has a plausible detection.
 - **Map bounding box (app):** the query has no box filter, because `nodes` has no plain latitude and longitude columns to filter on; it returns every listed node, including the seeded Colorado post. The app keeps only the nodes whose `location` (read with the same parsing as `parseNodeLocation`) falls inside the map's box, so `nearbyNodes(bbox)` (plan Task 14) returns the two Big Bend nodes alone. The API caps each read at its `max_rows` (1000 in `supabase/config.toml`), so the app reads in pages (`.range(from, from + 999)`, ordered by `id`) until a page comes back short, and filters only after the last page.
 - **Place:** `supabase.from('nodes').select('*').eq('id', id).single()`.
-- **Response:** node rows; `location` is PostGIS `geography(Point)` (hex EWKB or GeoJSON; `parseNodeLocation` reads both), plus `name`, `habitat_type`, `elevation_m`, `elevation_unit`, `hardware_type`, `is_active`, `owner_id`, `created_at`, `last_seen_at`, `banner_path`.
+- **Response:** node rows; `location` is PostGIS `geometry(Point,4326)` (`nodes` in `supabase/migrations/20260625_baseline_prehistory.sql`; hex EWKB or GeoJSON; `parseNodeLocation` reads both), plus `name`, `habitat_type`, `elevation_m`, `elevation_unit`, `hardware_type`, `is_active`, `owner_id`, `created_at`, `last_seen_at`, `banner_path`.
 
 ### Places: node detections
 
@@ -113,7 +113,8 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 
 ### Today and Map: public Listens
 
-- **Source:** `src/pages/MapPage.jsx` (`mobile` section).
-- **Call:** `supabase.from('public_mobile_detections').select('*').order('detected_at', { ascending: false }).limit(50)`. This is the portal's read, and the signed-out Today feed uses it as is.
+- **Source:** `src/pages/MapPage.jsx` (`mobile` section; `mobileFeed`, the filter below), `src/lib/hiddenSpecies.js` (`isHiddenSpecies`). Read at `02ec7af9738f8341d2c0b3a482fc602c4213cd0a`.
+- **Call:** `supabase.from('public_mobile_detections').select('*').order('detected_at', { ascending: false }).limit(50)`. This is the portal's read, and the signed-out Today feed uses it.
+- **Filter (after the read):** keep a Listen only if `(m.species || []).some(s => s.confidence >= MIN_CONFIDENCE && !isHiddenSpecies(s.common_name))`, as MapPage's `mobileFeed` does, so no Listen without a confident, non-hidden species is shown. `isHiddenSpecies` copies the portal's keyword list. The Today feed and the Map apply it to their read's rows, so either can show fewer than 50.
 - **Map (app):** `recentPublicListens(bbox, sinceIso)` (plan Task 14) applies the box and the time before the limit: `.gte('lat', south).lte('lat', north).gte('lon', west).lte('lon', east).gte('detected_at', sinceIso)`, then the same order and `.limit(50)`. A box that crosses the antimeridian (`west > east`) replaces the two longitude filters with `.or('lon.gte.<west>,lon.lte.<east>')`. Filtering the portal's 50 newest afterward would drop a matching Listen whenever 50 newer ones lie outside the box. Same view and columns, no new backend object; `lat` and `lon` are the view's 3-decimal values.
 - **Response:** the view's columns (entry 5).
