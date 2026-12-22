@@ -451,6 +451,17 @@ port_free() {
   [ "${rc}" -eq 7 ]
 }
 
+# portal_fetch_needed: 0 unless .portal/PIN names the pinned commit. An empty
+# or missing portal-pin.txt always needs the fetch, which then refuses it:
+# compared as is, it would equal the empty PIN of an interrupted refresh
+# (fetch-portal.sh drops PIN first) and keep that refresh's partial files.
+portal_fetch_needed() {
+  local pin have
+  pin="$(tr -d '[:space:]' < portal-pin.txt 2>/dev/null)"
+  have="$(tr -d '[:space:]' < .portal/PIN 2>/dev/null)"
+  [ -z "${pin}" ] || [ "${have}" != "${pin}" ]
+}
+
 if [ "${1:-}" = "--fn" ]; then
   shift
   "$@"
@@ -551,8 +562,7 @@ cli_version="$(exec "${BOUNDED[@]}" 15 -- supabase --version < /dev/null 2>> "${
 cli_version="${cli_version%%$'\n'*}"
 note "supabase CLI ${cli_version}"
 
-pin="$(tr -d '[:space:]' < portal-pin.txt 2>/dev/null)"
-if [ "$(tr -d '[:space:]' < .portal/PIN 2>/dev/null)" != "${pin}" ]; then
+if portal_fetch_needed; then
   run_step "fetch portal" 120 bash scripts/fetch-portal.sh .portal
 fi
 step "copy storage-upload"

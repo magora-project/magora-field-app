@@ -12,7 +12,10 @@ PORTAL_REPO="https://github.com/magora-project/magora-portal.git"
 root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest="${1:?usage: scripts/fetch-portal.sh <dest>}"
 
-pin="$(tr -d '[:space:]' < "${root}/portal-pin.txt")"
+if ! pin="$(tr -d '[:space:]' < "${root}/portal-pin.txt" 2>/dev/null)"; then
+  echo "fetch-portal: cannot read portal-pin.txt" >&2
+  exit 1
+fi
 if ! [[ "${pin}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "fetch-portal: portal-pin.txt must hold one full 40-hex SHA" >&2
   exit 1
