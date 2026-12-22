@@ -64,7 +64,7 @@ names the portal file and commit it was read from (the pinned commit, §4.2).
 | Create the Listen | `src/lib/listenQueue.js` | Insert into `mobile_detections` with `status: 'pending'`. It starts `published = false` (migration `20260701_listen_consent_published`). |
 | Result | the Fly.io worker (outside this repo) | The worker sets `status = 'complete'` and the species. The app polls its own row. |
 | Post (consent) | `20260701_listen_consent_published` | The user sets `published = true` on their own row. Only then does it appear in `public_mobile_detections`. Discard deletes the draft. |
-| Insight | `api/insight.js` (mobile branch) | `POST {PORTAL_ORIGIN}/api/insight`. |
+| Insight | `api/insight.js` (`kind: 'mobile_detection'`) | `POST {PORTAL_ORIGIN}/api/insight`. The server stores the insight; the app never writes it. |
 | Map, Place, Today | the views and RPCs that MapPage, NodePage and `journalFollows.js` read | Read-only. |
 
 `PORTAL_ORIGIN` is a build-time setting, because the portal calls `/api` by relative path. Expo web (used

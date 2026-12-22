@@ -126,6 +126,22 @@ describe('Listen contract', () => {
     expect(after.data).toEqual({ range_status: before.data?.range_status, published: false });
   });
 
+  test('the insight write-back RPC is refused to the owner and to anon', async () => {
+    // Portal 20261221: only the server's /api/insight stores an insight (contract entry 6).
+    const id = await createCompleteDraft(session);
+    const { error: postError } = await db.from('mobile_detections').update({ published: true }).eq('id', id);
+    expect(postError).toBeNull();
+
+    for (const client of [db, localClient()]) {
+      const { error } = await client.rpc('set_detection_insight', { detection_id: id, insight_text: 'x' });
+      expect(error?.code).toBe('42501');
+    }
+
+    const after = await serviceClient().from('mobile_detections').select('insight').eq('id', id).single();
+    expect(after.error).toBeNull();
+    expect(after.data?.insight).toBeNull();
+  });
+
   test('discard deletes own draft', async () => {
     // The app's discard: a complete Listen the user chose not to post.
     const id = await createCompleteDraft(session);
