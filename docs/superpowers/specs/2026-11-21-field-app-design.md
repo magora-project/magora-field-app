@@ -64,7 +64,7 @@ names the portal file and commit it was read from (the pinned commit, §4.2).
 | Create the Listen | `src/lib/listenQueue.js` | Insert into `mobile_detections` with `status: 'pending'`. It starts `published = false` (migration `20260701_listen_consent_published`). |
 | Result | the Fly.io worker (outside this repo) | The worker sets `status = 'complete'` and the species. The app polls its own row. |
 | Post (consent) | `20260701_listen_consent_published` | The user sets `published = true` on their own row. Only then does it appear in `public_mobile_detections`. Discard deletes the draft. |
-| Insight | `api/insight.js` (mobile branch) | `POST {PORTAL_ORIGIN}/api/insight`. |
+| Insight | `api/insight.js` (`kind: 'mobile_detection'`) | `POST {PORTAL_ORIGIN}/api/insight`. The server stores the insight only for a posted Listen, and a failed save still returns `200`; for a draft it returns an unsaved preview. The app never writes the insight. |
 | Map, Place, Today | the views and RPCs that MapPage, NodePage and `journalFollows.js` read | Read-only. |
 
 `PORTAL_ORIGIN` is a build-time setting, because the portal calls `/api` by relative path. Expo web (used
@@ -150,8 +150,9 @@ Cloud sessions see only what the repo carries. Task 0 adds the following:
 - **`.claude/rules/process.md`**, adapted from the portal's: lanes, stages, depth labels and the PR-bot
   matrix. The `.review/` evidence gate is not copied in Phase 1. Bot reviews are triaged in the PR, as on
   the portal before Spec 3.
-- **`.claude/skills/`**: brainstorming, writing-plans, subagent-driven-development and
-  test-driven-development, copied from magora-portal.
+- **`.claude/skills/`**: brainstorming and writing-plans, copied from magora-portal at the pin; and
+  subagent-driven-development and test-driven-development, which magora-portal does not carry, copied
+  unchanged from `obra/superpowers` at a pinned commit (MIT), with their supporting files.
 - **CI** (`.github/workflows/ci.yml`): type check, lint, Jest, and the contract tests (Docker-based
   Supabase on GitHub's runner).
 - **GitHub settings** (David, once):
