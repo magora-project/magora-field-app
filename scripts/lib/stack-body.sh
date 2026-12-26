@@ -11,7 +11,8 @@
 # The full start:
 #   1. stops the background processes a previous run recorded, only when the
 #      recorded PID still has the recorded start time and command;
-#   2. starts Docker if it is not running, then `supabase stop --no-backup` (a
+#   2. starts Docker if it is not running, copies the pinned storage-upload
+#      function and maps its supabase-js import to a local copy, then `supabase stop --no-backup` (a
 #      no-op when the stack is down) and `supabase start`: a fresh, empty stack
 #      with the current supabase/config.toml, whether or not one was running;
 #   3. into that fresh database, applies the schema (the pinned portal
@@ -46,9 +47,9 @@ root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${root}" || { echo "STACK FAILED: cd to repo root"; exit 0; }
 SELF="${root}/scripts/lib/stack-body.sh"
 BOUNDED=(node "${root}/scripts/lib/bounded.mjs")
-# STACK_STATE_DIR is for tests/unit/supervision.test.ts only: it runs
-# `--fn stop_recorded` and `--fn stop_previous` against a temporary state
-# directory.
+# STACK_STATE_DIR is for unit tests only (tests/unit/supervision.test.ts and
+# localize-supabase-js.test.ts): they run `--fn` functions against a temporary
+# state directory.
 STATE="${STACK_STATE_DIR:-${root}/.stack}"
 LOG="${STATE}/session-start.log"
 # Surviving members of a dead recorded leader's group, for the port-8787 failure.
@@ -467,14 +468,21 @@ portal_fetch_needed() {
 # boots with no network. The edge runtime container cannot use a cloud session's
 # proxy, and esm.sh is not an allowed host there. The copy is the self-contained
 # bundle in the package `npm ci` installed, so package-lock.json pins it. The
-# portal's own source is left as fetched. Fails if the function imports
-# anything else, or brings its own deno.json: update this map then.
+# portal's own source is left as fetched. Fails, so the map gets updated, if any
+# file there holds another quoted remote URL (an import or not: telling them
+# apart needs a parser), if the function brings its own Deno config, or if the
+# installed supabase-js is not the major the import names.
 SUPABASE_JS_IMPORT="https://esm.sh/@supabase/supabase-js@2"
 localize_supabase_js() {
-  local dir="$1" bundle="${root}/node_modules/@supabase/supabase-js/dist/umd/supabase.js" found
+  local dir="$1" pkg="${root}/node_modules/@supabase/supabase-js" found
+  local bundle="${pkg}/dist/umd/supabase.js"
   [ -f "${bundle}" ] || { note "no ${bundle}: run npm ci"; return 1; }
-  [ ! -e "${dir}/deno.json" ] || { note "${dir} has its own deno.json"; return 1; }
-  found="$(grep -hoE "(https?://|npm:|jsr:)[^\"']+" < <(grep -hE "(^import|from|import\\()[[:space:]]*.*[\"'](https?://|npm:|jsr:)" "${dir}"/*.ts) | sort -u)"
+  grep -qE '"version": *"2\.' "${pkg}/package.json" || { note "installed supabase-js is not 2.x"; return 1; }
+  if [ -e "${dir}/deno.json" ] || [ -e "${dir}/deno.jsonc" ]; then
+    note "${dir} has its own Deno config"
+    return 1
+  fi
+  found="$(grep -rhoE "[\"'\`](https?://|npm:|jsr:)[^\"'\`]+" "${dir}" | cut -c2- | sort -u)"
   if [ "${found}" != "${SUPABASE_JS_IMPORT}" ]; then
     note "expected only the remote import ${SUPABASE_JS_IMPORT}; found: ${found:-none}"
     return 1

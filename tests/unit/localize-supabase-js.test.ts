@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -39,6 +39,9 @@ test('maps the esm.sh import to a module that exports createClient', () => {
 
 test.each([
   ['another remote import', `${SOURCE}import x from "https://esm.sh/other@1"\n`],
+  ['an indented import', `${SOURCE}  import "https://esm.sh/other@1"\n`],
+  ['an import split over two lines', `${SOURCE}import x from\n  "npm:other@1"\n`],
+  ['a dynamic import in backticks', `${SOURCE}await import(\`jsr:@x/other\`)\n`],
   ['a different supabase-js major', SOURCE.replace('@2"', '@3"')],
 ])('refuses %s', (_name, source) => {
   expect(localize(source).status).not.toBe(0);
@@ -46,8 +49,20 @@ test.each([
   expect(readFileSync(path.join(dir, 'session-start.log'), 'utf8')).toContain('expected only the remote import');
 });
 
-test("refuses to overwrite the function's own deno.json", () => {
-  writeFileSync(path.join(dir, 'deno.json'), '{}');
+test('refuses a remote import in a subdirectory', () => {
+  mkdirSync(path.join(dir, 'lib'));
+  writeFileSync(path.join(dir, 'lib', 'x.js'), 'import "https://esm.sh/other@1"\n');
   expect(localize(SOURCE).status).not.toBe(0);
-  expect(readFileSync(path.join(dir, 'deno.json'), 'utf8')).toBe('{}');
+});
+
+test('accepts the same import in two files', () => {
+  writeFileSync(path.join(dir, 'other.ts'), SOURCE);
+  expect(localize(SOURCE).status).toBe(0);
+});
+
+test.each(['deno.json', 'deno.jsonc'])("refuses the function's own %s, unchanged", (name) => {
+  writeFileSync(path.join(dir, name), '{}');
+  expect(localize(SOURCE).status).not.toBe(0);
+  expect(readFileSync(path.join(dir, name), 'utf8')).toBe('{}');
+  expect(existsSync(path.join(dir, 'supabase-js.mjs'))).toBe(false);
 });
