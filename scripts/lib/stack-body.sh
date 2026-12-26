@@ -462,6 +462,27 @@ portal_fetch_needed() {
   [ -z "${pin}" ] || [ "${have}" != "${pin}" ]
 }
 
+# localize_supabase_js <function dir>: maps the function's esm.sh import of
+# supabase-js to a local copy, through a generated deno.json, so the function
+# boots with no network. The edge runtime container cannot use a cloud session's
+# proxy, and esm.sh is not an allowed host there. The copy is the self-contained
+# bundle in the package `npm ci` installed, so package-lock.json pins it. The
+# portal's own source is left as fetched. Fails if the function imports
+# anything else, or brings its own deno.json: update this map then.
+SUPABASE_JS_IMPORT="https://esm.sh/@supabase/supabase-js@2"
+localize_supabase_js() {
+  local dir="$1" bundle="${root}/node_modules/@supabase/supabase-js/dist/umd/supabase.js" found
+  [ -f "${bundle}" ] || { note "no ${bundle}: run npm ci"; return 1; }
+  [ ! -e "${dir}/deno.json" ] || { note "${dir} has its own deno.json"; return 1; }
+  found="$(grep -hoE "(https?://|npm:|jsr:)[^\"']+" < <(grep -hE "(^import|from|import\\()[[:space:]]*.*[\"'](https?://|npm:|jsr:)" "${dir}"/*.ts) | sort -u)"
+  if [ "${found}" != "${SUPABASE_JS_IMPORT}" ]; then
+    note "expected only the remote import ${SUPABASE_JS_IMPORT}; found: ${found:-none}"
+    return 1
+  fi
+  { cat "${bundle}" && printf '\nexport const createClient = supabase.createClient;\n'; } > "${dir}/supabase-js.mjs" || return 1
+  printf '{"imports":{"%s":"./supabase-js.mjs"}}\n' "${SUPABASE_JS_IMPORT}" > "${dir}/deno.json"
+}
+
 if [ "${1:-}" = "--fn" ]; then
   shift
   "$@"
@@ -570,6 +591,8 @@ step "copy storage-upload"
 mkdir -p supabase/functions || fail "create supabase/functions"
 rm -rf supabase/functions/storage-upload
 cp -R .portal/supabase/functions/storage-upload supabase/functions/storage-upload || fail "copy storage-upload"
+step "map supabase-js to a local copy"
+localize_supabase_js supabase/functions/storage-upload || fail "map supabase-js to a local copy"
 
 # A clean start every run: stopping without a backup drops the previous run's
 # database volume, and a restart is also what applies supabase/config.toml
