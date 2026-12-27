@@ -113,6 +113,8 @@ test('the inputs tell the keyboard and autofill what they hold', async () => {
     keyboardType: 'number-pad',
     autoComplete: 'one-time-code',
     textContentType: 'oneTimeCode',
+    // The keyboard suggests the code only while the field has focus.
+    autoFocus: true,
   });
 });
 

@@ -141,6 +141,7 @@ export default function SignIn() {
           <Text style={[styles.text, textColor]}>Code</Text>
           <TextInput
             key="code"
+            autoFocus
             accessibilityLabel="Code"
             value={code}
             onChangeText={setCode}
