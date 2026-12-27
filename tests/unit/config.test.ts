@@ -74,7 +74,7 @@ test.each(['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PU
   expect(() => getConfig({ ...LOCAL, [name]: undefined })).toThrow(name);
 });
 
-test.each(['not a url', 'ftp://127.0.0.1'])('refuses the URL %s', (url) => {
+test.each(['not a url', 'ftp://127.0.0.1', 'http://127.0.0.1\\@evil.example', 'http://user@127.0.0.1', 'http://127.0.0.1/path', 'http://127.0.0.1?q'])('refuses the URL %s', (url) => {
   expect(supabaseAt(url)).toThrow(ConfigError);
 });
 
@@ -82,7 +82,14 @@ test('readEnv names every variable literally', () => {
   const source = fs.readFileSync(path.join(root, 'src/lib/config.ts'), 'utf8');
   for (const name of Object.keys(LOCAL)) expect(source).toContain(`process.env.${name}`);
   expect(source).not.toContain('env = process.env');
-  expect(Object.keys(readEnv()).sort()).toEqual(Object.keys(LOCAL).sort());
+  const names = Object.keys(LOCAL) as (keyof AppEnv)[];
+  const saved = { ...process.env };
+  try {
+    for (const name of names) process.env[name] = `value of ${name}`;
+    expect(readEnv()).toEqual(Object.fromEntries(names.map((name) => [name, `value of ${name}`])));
+  } finally {
+    process.env = saved;
+  }
 });
 
 test('eas profiles set the env the guard reads', () => {
@@ -94,4 +101,22 @@ test('eas profiles set the env the guard reads', () => {
   expect(build.local.environment).toBe('development');
   expect(build.staging.environment).toBe('preview');
   for (const profile of Object.values<{ env: object }>(build)) expect(Object.keys(profile.env)).toEqual(['EXPO_PUBLIC_APP_ENV']);
+});
+
+test.each([
+  ['local', true],
+  ['staging', false],
+])('Android may use plain http in a %s build: %s', (appEnv, allowed) => {
+  const saved = process.env.EXPO_PUBLIC_APP_ENV;
+  process.env.EXPO_PUBLIC_APP_ENV = appEnv;
+  try {
+    jest.isolateModules(() => {
+      const { plugins } = jest.requireActual('../../app.config').default;
+      const cleartext = ['expo-build-properties', { android: { usesCleartextTraffic: true } }];
+      expect(plugins.some((p: unknown) => JSON.stringify(p) === JSON.stringify(cleartext))).toBe(allowed);
+    });
+  } finally {
+    if (saved === undefined) delete process.env.EXPO_PUBLIC_APP_ENV;
+    else process.env.EXPO_PUBLIC_APP_ENV = saved;
+  }
 });

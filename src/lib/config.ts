@@ -45,8 +45,10 @@ function readUrl(env: AppEnv, name: keyof AppEnv, localOnly: boolean): string {
   if (localOnly && !LOCAL_HOST.test(url.hostname)) {
     throw new ConfigError(`${name} points at ${url.hostname}, but a local build may only use a local address`);
   }
-  // Callers append a path that starts with a slash.
-  return value.replace(/\/+$/, '');
+  // Callers append a path, so nothing may follow the host. Return the parsed
+  // form, never `value`: another parser could read a different host in it.
+  if (url.href !== `${url.origin}/`) throw new ConfigError(`${name} must be only a scheme, host and port`);
+  return url.origin;
 }
 
 /** The app's settings. Unless the build is a staging one, both URLs must be local (spec §4.4). */

@@ -10,6 +10,10 @@ test('the client uses the checked config and keeps its session in AsyncStorage',
   const { supabase } = jest.requireActual<typeof import('../../src/lib/supabase')>('../../src/lib/supabase');
   expect(mockGetConfig).toHaveBeenCalledTimes(1);
   expect(supabase.storage.from('b').getPublicUrl('f').data.publicUrl).toMatch(/^http:\/\/127\.0\.0\.1:54321\//);
+  const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('[]', { status: 200 }));
+  await supabase.from('t').select();
+  expect(new Headers(fetchSpy.mock.lastCall![1]!.headers).get('apikey')).toBe('anon');
+  fetchSpy.mockRestore();
   await supabase.auth.getSession();
   expect(AsyncStorage.getItem).toHaveBeenCalledWith(expect.stringContaining('auth-token'));
   await supabase.auth.stopAutoRefresh();
