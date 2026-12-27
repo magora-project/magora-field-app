@@ -1,5 +1,9 @@
 import type { ExpoConfig } from 'expo/config';
 
+// The `local` EAS profile (eas.json) reaches a laptop's stack over plain http,
+// which Android refuses in a release build. iOS already allows it on a local network.
+const localBuild = process.env.EXPO_PUBLIC_APP_ENV === 'local';
+
 const config: ExpoConfig = {
   name: 'Magora',
   slug: 'magora-field-app',
@@ -28,6 +32,7 @@ const config: ExpoConfig = {
         imageWidth: 76,
       },
     ],
+    ...(localBuild ? [['expo-build-properties', { android: { usesCleartextTraffic: true } }] as [string, unknown]] : []),
   ],
   experiments: {
     typedRoutes: true,
