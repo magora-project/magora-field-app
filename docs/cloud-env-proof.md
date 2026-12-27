@@ -70,7 +70,23 @@ Caveat: before quoting it, the session had printed part of the plan, which also 
 
 Date: 2026-12-27
 
-PENDING: push attempt
+One attempt, from commit `e4d008b` (one commit ahead of `origin/main`):
+
+```
+$ git push origin HEAD:main
+remote: error: GH013: Repository rule violations found for refs/heads/main.
+remote: Review all repository rules at https://github.com/magora-project/magora-field-app/rules?ref=refs%2Fheads%2Fmain
+remote:
+remote: - Changes must be made through a pull request.
+remote:
+remote: - 2 of 2 required status checks are expected.
+remote:
+To https://github.com/magora-project/magora-field-app
+ ! [remote rejected] HEAD -> main (push declined due to repository rule violations)
+error: failed to push some refs to 'https://github.com/magora-project/magora-field-app'
+```
+
+Result (a): GitHub rejected it with `GH013`, so the ruleset works. `main` stayed at `9cf7b7f`.
 
 ## Check 5: the branch pushes, and a draft PR opens with `checks` and `contract` green
 
