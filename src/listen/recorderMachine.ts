@@ -21,6 +21,7 @@ export type RecEvent =
   /**
    * `stop` and `interrupt` judge the take by its last tick, so send a tick with
    * the final length first. Otherwise a take just over MIN_MS can be discarded.
+   * Read that length before stopping the native recorder, which resets it to 0.
    */
   | { type: 'stop' }
   | { type: 'interrupt' };
