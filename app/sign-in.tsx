@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -40,10 +40,11 @@ export default function SignIn() {
     }, []),
   );
 
-  // VoiceOver ignores the live region that announces the message elsewhere.
-  useEffect(() => {
-    if (message && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
-  }, [message]);
+  function show(text: string) {
+    setMessage(text);
+    // VoiceOver ignores the live region that announces the message elsewhere.
+    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(text);
+  }
 
   // `request` returns true when it has left the screen, which keeps it locked.
   async function run(request: () => Promise<boolean>) {
@@ -53,7 +54,7 @@ export default function SignIn() {
     try {
       if (await request()) return;
     } catch (error) {
-      setMessage(messageFor(error));
+      show(messageFor(error));
     }
     inFlight.current = false;
     setBusy(false);
@@ -63,7 +64,7 @@ export default function SignIn() {
     if (inFlight.current) return;
     if (sentTo === null) {
       const address = email.trim();
-      if (!address) return setMessage('Enter your email address.');
+      if (!address) return show('Enter your email address.');
       run(async () => {
         await sendCode(address);
         setSentTo(address);
@@ -71,7 +72,7 @@ export default function SignIn() {
       });
     } else {
       const token = code.replace(/\s/g, '');
-      if (!token) return setMessage('Enter the code from the email.');
+      if (!token) return show('Enter the code from the email.');
       run(async () => {
         await verifyCode(sentTo, token);
         if (!onScreen.current) return false;

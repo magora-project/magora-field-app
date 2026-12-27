@@ -209,11 +209,13 @@ test('an empty submit while a request is running leaves no message on the next s
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-test('VoiceOver hears the message', async () => {
+test('VoiceOver hears the message each time', async () => {
   const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+  announce.mockClear();
   await open();
   await toCodeStep(' ');
-  expect(announce).toHaveBeenCalledWith('Enter your email address.');
+  await fireEvent.press(button('Send code'));
+  expect(announce.mock.calls).toEqual([['Enter your email address.'], ['Enter your email address.']]);
 });
 
 test('the link back keeps the email and drops the code and message', async () => {
@@ -285,6 +287,8 @@ test('a result that arrives after the person left does not navigate', async () =
   await signIn();
   // The system back gesture still works while the button is disabled.
   await act(() => router.back());
+  // A second sign-in screen is what the late result would close.
+  await act(() => requireSession('/places'));
   await act(() => verify.resolve(signedIn));
-  expect(app.getPathname()).toBe('/map');
+  expect(app.getPathname()).toBe('/sign-in');
 });
