@@ -92,4 +92,37 @@ Result (a): GitHub rejected it with `GH013`, so the ruleset works. `main` stayed
 
 Date: 2026-12-27
 
-PENDING: CI
+The branch `claude/task6-cloud-env-proof` pushed, and draft PR https://github.com/magora-project/magora-field-app/pull/3 opened. CI ran on `db7e20e`: https://github.com/magora-project/magora-field-app/actions/runs/52035827798
+
+Command, once per attempt: `gh api repos/magora-project/magora-field-app/actions/runs/52035827798/jobs` (name, conclusion).
+
+Attempt 1:
+
+```
+checks    success
+contract  failure
+```
+
+The local stack did not start on the GitHub runner, so the contract tests did not run (excerpt):
+
+```
+failed to bind host port 0.0.0.0:54324/tcp: address already in use
+STACK FAILED: supabase start (log: .stack/session-start.log)
+```
+
+What held the port is not known. The operator approved one re-run of the failed job, with no change to the code.
+
+Attempt 2:
+
+```
+checks    success   (not re-run; carried over from attempt 1)
+contract  success
+```
+
+```
+STACK READY
+Test Suites: 2 passed, 2 total
+Tests:       11 passed, 11 total
+```
+
+Result: both green on `db7e20e`, on the second attempt for `contract`.
