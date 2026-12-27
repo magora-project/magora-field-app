@@ -218,6 +218,19 @@ test('VoiceOver hears the message each time', async () => {
   expect(announce.mock.calls).toEqual([['Enter your email address.'], ['Enter your email address.']]);
 });
 
+test('VoiceOver stays quiet about a failure that arrives after the person left', async () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+  const send = deferred();
+  mockAuth.signInWithOtp.mockReturnValue(send.promise);
+  await open('/map');
+  await act(() => requireSession('/listen'));
+  await toCodeStep();
+  await act(() => router.back());
+  announce.mockClear();
+  await act(() => send.resolve({ error: new Error('raw text') }));
+  expect(announce).not.toHaveBeenCalled();
+});
+
 test('the link back keeps the email and drops the code and message', async () => {
   await open();
   await toCodeStep();

@@ -43,7 +43,7 @@ export default function SignIn() {
   function show(text: string) {
     setMessage(text);
     // VoiceOver ignores the live region that announces the message elsewhere.
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(text);
+    if (Platform.OS === 'ios' && onScreen.current) AccessibilityInfo.announceForAccessibility(text);
   }
 
   // `request` returns true when it has left the screen, which keeps it locked.
