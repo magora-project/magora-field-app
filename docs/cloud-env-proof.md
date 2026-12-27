@@ -33,7 +33,25 @@ supabase
 
 This session's own start was not cached: the script ran in full.
 
-Cached start: PENDING: second session
+Cached start: yes, 2026-12-27, second session https://claude.ai/code/session_01QuUbxrJBWA3nncCFgpkCgq, created 01:44:37. Excerpts from its start log:
+
+```
+01:44:38 Restored saved setup   (setup_source: checkpoint, checkpoint_built_at: 2026-12-27T00:54:35Z)
+01:44:38 Environment runner started   (session_mode: resume-cached)
+01:44:39 Running setup script
+01:44:39 Setup script cached from previous run
+01:44:39 Claude Code process started (warm spare)
+```
+
+The "Running setup script" entry carries the saved run's output; the step completed within the same second. The installed files predate the session by about 51 minutes:
+
+```
+$ ls -ld --time-style=full-iso node_modules /usr/local/bin/supabase
+-rwxr-xr-x   1 root root 111396320 2026-12-27 00:52:41.899475183 +0000 /usr/local/bin/supabase
+drwxr-xr-x 644 root root     20480 2026-12-27 00:53:04.323474176 +0000 node_modules
+```
+
+The SessionStart hook still ran in the second session: `SessionStart:startup hook success: STACK READY`.
 
 ## Check 2: `STACK READY`, and the contract tests pass
 
@@ -65,6 +83,12 @@ CLOUD-RULES-MARKER: magora-field-app v1
 ```
 
 Caveat: before quoting it, the session had printed part of the plan, which also contains this line. `AGENTS.md` was in the session's context from its first message, before any tool call.
+
+Clean second reading, 2026-12-27, session https://claude.ai/code/session_01QuUbxrJBWA3nncCFgpkCgq: it quoted the line from its loaded instructions before making any tool call:
+
+```
+CLOUD-RULES-MARKER: magora-field-app v1
+```
 
 ## Check 4: a push to `main` is rejected by the ruleset
 
