@@ -22,6 +22,9 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 
+// React Native does not load in plain Node; the client only reads these two.
+jest.mock('react-native', () => ({ Platform: { OS: 'ios' }, AppState: { addEventListener: () => {} } }));
+
 jest.setTimeout(60_000);
 
 // getConfig allows a remote host in a staging build. These tests may only ever
