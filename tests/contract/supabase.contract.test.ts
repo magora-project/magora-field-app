@@ -7,7 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { supabase } from '../../src/lib/supabase';
-import { signInWithEmailOtp, TEST_EMAIL } from './stack';
+import { signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from './stack';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
   const store = new Map<string, string>();
@@ -23,6 +23,12 @@ jest.mock('@react-native-async-storage/async-storage', () => {
 });
 
 jest.setTimeout(60_000);
+
+// getConfig allows a remote host in a staging build. These tests may only ever
+// touch the local stack, so stop before any request if the URL is not loopback.
+beforeAll(() => {
+  supabaseUrl();
+});
 
 afterAll(async () => {
   await supabase.auth.signOut({ scope: 'local' });
