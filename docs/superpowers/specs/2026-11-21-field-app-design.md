@@ -115,6 +115,8 @@ proves which.
 - **`portal-pin.txt`** holds one full portal commit SHA. Moving it is a PR, so a schema change reaches the
   app deliberately.
 - **SessionStart hook** (`.claude/settings.json`):
+  - in a cloud session or CI, reserves the stack's ports (54320-54324), so that new outgoing
+    connections do not take them;
   - starts Docker if it is not running, then runs `supabase start`;
   - applies the schema (the pinned migrations, or the interim contract schema), then `supabase/seed.sql`,
     which holds synthetic places, nodes, Listens and one test user with a fixed one-time code;
