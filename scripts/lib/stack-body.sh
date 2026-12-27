@@ -469,7 +469,7 @@ reserve_ports() {
   [ "${CI:-}" = "true" ] || [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || return 0
   [ -e "${file}" ] || return 0
   have="$(tr -d '[:space:]' < "${file}")" || return 1
-  case ",${have}," in *",${STACK_PORTS},"*) return 0 ;; esac
+  # Written even if already reserved: the kernel merges repeats and neighbours.
   local sudo=()
   [ -w "${file}" ] || sudo=(sudo -n)
   printf '%s\n' "${have:+${have},}${STACK_PORTS}" | ${sudo[@]+"${sudo[@]}"} tee "${file}" > /dev/null
