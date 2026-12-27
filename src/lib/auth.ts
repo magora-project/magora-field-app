@@ -16,7 +16,11 @@ export async function verifyCode(email: string, token: string): Promise<Session>
   return data.session;
 }
 
-/** The signed-in session. Null when signed out, and also while the stored one is still loading. */
+/**
+ * The signed-in session. Null when signed out, but also while the stored one is
+ * loading, and offline once its access token has expired. So null alone does not
+ * mean signed out.
+ */
 export function useSession(): Session | null {
   const [session, setSession] = useState<Session | null>(null);
   useEffect(() => {
@@ -27,34 +31,29 @@ export function useSession(): Session | null {
   return session;
 }
 
-/** Opens sign-in on top of the current screen, which stays mounted; `next` is where to go after. */
+/**
+ * Opens sign-in on top of the current screen, which stays mounted. `next` is the
+ * screen to go to after (see SCREENS). The router decodes it twice, so its query
+ * cannot carry percent-encoded values.
+ */
 export function requireSession(next: string): void {
   router.push({ pathname: '/sign-in', params: { next } });
 }
 
 // Only a base to parse paths against; nothing is ever sent there.
 const BASE = 'http://app.invalid';
-const UNSAFE = /[\\\u0000-\u001f\u007f-\u009f]/;
+// The screens sign-in may go on to. Add a new one here, or it falls back to Today.
+const SCREENS = ['/today', '/map', '/listen', '/places', '/journal'];
 
-// Whether the router could read `pathname` as the sign-in screen: encoded, in a
-// route group or with extra slashes. Throws on a bad percent-encoding.
-function isSignIn(pathname: string): boolean {
-  const segments = decodeURIComponent(pathname)
-    .split('/')
-    .filter((segment) => segment && !/^\(.*\)$/.test(segment));
-  return segments.join('/').toLowerCase() === 'sign-in';
-}
-
-/** `next` can come from a deep link: returns it only if it is a path inside the app, else Today. */
+/** `next` can come from a deep link: returns it only if it is one of the app's screens, else Today. */
 export function safeNext(next: string | string[] | undefined): string {
-  const fallback = '/today';
-  if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//') || UNSAFE.test(next)) return fallback;
-  try {
-    const { origin, pathname, search } = new URL(next, BASE);
-    // Dot segments can normalise to `//host`, which reads as another site.
-    if (origin !== BASE || pathname.startsWith('//') || isSignIn(pathname)) return fallback;
-    return pathname + search;
-  } catch {
-    return fallback;
+  if (typeof next === 'string' && next.startsWith('/')) {
+    try {
+      const { origin, pathname, search } = new URL(next, BASE);
+      if (origin === BASE && SCREENS.includes(pathname)) return pathname + search;
+    } catch {
+      // Not a path: go to Today.
+    }
   }
+  return '/today';
 }

@@ -47,7 +47,6 @@ export default function SignIn() {
 
   // `request` returns true when it has left the screen, which keeps it locked.
   async function run(request: () => Promise<boolean>) {
-    if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setMessage('');
@@ -61,6 +60,7 @@ export default function SignIn() {
   }
 
   function submit() {
+    if (inFlight.current) return;
     if (sentTo === null) {
       const address = email.trim();
       if (!address) return setMessage('Enter your email address.');

@@ -64,6 +64,8 @@ test.each([
   ['/map?x=1#frag', '/map?x=1'],
   ['/journal/../map', '/map'],
   ['/map?from=//evil.example', '/map?from=//evil.example'],
+  ['/map\n', '/map'],
+  ['/map\u0000', '/map'],
 ])('safeNext keeps the in-app path %j', (next, expected) => {
   expect(safeNext(next)).toBe(expected);
 });
@@ -81,8 +83,11 @@ test.each([
   '/\\evil.example',
   '/map\\x',
   '/\t/evil.example',
-  '/map\n',
-  '/map\u0000',
+  '/',
+  '/nope',
+  '/map/nope',
+  '/mapx',
+  '/(tabs)/map',
   '/map\u007f',
   '/..//evil.example',
   '/.//evil.example',

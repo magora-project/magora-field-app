@@ -197,6 +197,18 @@ test('a refused code stays on the code step, logs nothing and can be retried', a
   logs.forEach((spy) => expect(spy).not.toHaveBeenCalled());
 });
 
+test('an empty submit while a request is running leaves no message on the next step', async () => {
+  const send = deferred();
+  mockAuth.signInWithOtp.mockReturnValue(send.promise);
+  await open();
+  await toCodeStep();
+  await fireEvent.changeText(screen.getByLabelText('Email'), '');
+  await fireEvent(screen.getByLabelText('Email'), 'submitEditing');
+  await act(() => send.resolve(ok));
+  expect(screen.getByLabelText('Code')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 test('VoiceOver hears the message', async () => {
   const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
   await open();
