@@ -11,7 +11,7 @@
       }
     },
     "staging": {
-      "distribution": "internal",
+      "distribution": "store",
       "environment": "preview",
       "env": {
         "EXPO_PUBLIC_APP_ENV": "staging"

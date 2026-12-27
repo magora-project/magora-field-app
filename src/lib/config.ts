@@ -45,6 +45,8 @@ function readUrl(env: AppEnv, name: keyof AppEnv, localOnly: boolean): string {
   if (localOnly && !LOCAL_HOST.test(url.hostname)) {
     throw new ConfigError(`${name} points at ${url.hostname}, but a local build may only use a local address`);
   }
+  // A staging host is remote, and sign-in tokens travel to it.
+  if (!localOnly && url.protocol !== 'https:') throw new ConfigError(`${name} must use https in a staging build`);
   // Callers append a path, so nothing may follow the host. Return the parsed
   // form, never `value`: another parser could read a different host in it.
   if (url.href !== `${url.origin}/`) throw new ConfigError(`${name} must be only a scheme, host and port`);
