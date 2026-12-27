@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text } from 'react-native';
 
 import { fontFamily } from '../../src/theme/fonts';
 import { chromeLabel, colors } from '../../src/theme/tokens';
+import { useColors } from '../../src/theme/useColors';
 
 // The bar is the same dark chrome in light and dark mode. Tabs are labels only.
 const chrome = colors.light.secondary;
@@ -18,10 +19,13 @@ function listenLabel({ focused }: { focused: boolean }) {
 }
 
 export default function TabsLayout() {
+  const { background } = useColors();
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
+        // Shown for a moment before a tab's first render.
+        sceneStyle: { backgroundColor: background },
         tabBarStyle: { backgroundColor: chrome, borderTopColor: chrome },
         tabBarActiveTintColor: colors.dark.live,
         tabBarInactiveTintColor: chromeLabel,
