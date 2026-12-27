@@ -72,10 +72,13 @@ describe('getConfig, local', () => {
       'http://10.0.0.0',
       'http://10.255.255.255',
       'http://172.16.0.0',
+      'http://172.20.0.1',
+      'http://172.29.0.1',
       'http://172.31.255.255',
       'http://192.168.0.0',
       'http://192.168.255.255',
       'https://192.168.1.20:65535',
+      'HTTP://192.168.1.20:54321',
     ])('accepts %s', (url) => {
       expect(() => getConfig({ ...LOCAL, [name]: url })).not.toThrow();
     });
@@ -91,13 +94,30 @@ describe('getConfig, local', () => {
       'http://127.0.0.2',
       'http://0.0.0.0',
       'http://169.254.169.254',
+      'http://100.0.0.1',
+      'http://104.16.0.1',
       // Names that only look local.
       'http://127.0.0.1.example.com',
       'http://localhost.example.com',
       'http://localhost.',
       'http://10.evil.com',
       'http://10.0.0.1.evil.com',
+      'http://172.16.0.1.evil.com',
       'http://192.168.1.20.evil.com',
+      'http://evil-localhost',
+      'http://evil.localhost',
+      'http://evil.127.0.0.1',
+      'http://1.10.0.0.1',
+      'http://1.172.16.0.1',
+      'http://1.192.168.1.20',
+      'http://127-0.0.1',
+      'http://127.0-0.1',
+      'http://127.0.0-1',
+      'http://10-0.0.1',
+      'http://172-16.0.1',
+      'http://172.16-0.1',
+      'http://192-168.1.20',
+      'http://192.168-1.20',
       'http://evil.com/127.0.0.1',
       'http://evil.com?127.0.0.1',
       'http://evil.com#127.0.0.1',
@@ -113,6 +133,10 @@ describe('getConfig, local', () => {
       ' http://127.0.0.1',
       // Other spellings of an address: 010 is octal 8 to many parsers.
       'http://010.0.0.1',
+      'http://10.010.0.1',
+      'http://10.01.0.1',
+      'http://172.16.010.1',
+      'http://192.168.010.1',
       'http://10.0.0.256',
       'http://10.1',
       'http://2130706433',
@@ -146,6 +170,10 @@ describe('getConfig, any environment', () => {
     });
   });
 
+  test('the scheme is matched in any case', () => {
+    expect(() => getConfig({ ...STAGING, EXPO_PUBLIC_SUPABASE_URL: 'HTTPS://staging.example.com' })).not.toThrow();
+  });
+
   test.each(['', 'Staging', 'staging ', 'production', 'prod', 'development', 'constructor'])(
     'refuses the unrecognised environment %j',
     (appEnv) => {
@@ -171,14 +199,16 @@ describe('getConfig, any environment', () => {
   });
 
   test('an error names the variable, never its value', () => {
-    let message = '';
-    try {
-      getConfig({ ...LOCAL, EXPO_PUBLIC_SUPABASE_URL: 'https://user:hunter2@evil.com' });
-    } catch (error) {
-      message = String(error);
+    for (const url of ['https://user:hunter2@evil.com', 'https://hunter2.evil.com']) {
+      let message = '';
+      try {
+        getConfig({ ...LOCAL, EXPO_PUBLIC_SUPABASE_URL: url });
+      } catch (error) {
+        message = String(error);
+      }
+      expect(message).toContain('EXPO_PUBLIC_SUPABASE_URL');
+      expect(message).not.toMatch(/hunter2|evil\.com/);
     }
-    expect(message).toContain('EXPO_PUBLIC_SUPABASE_URL');
-    expect(message).not.toMatch(/hunter2|evil\.com/);
   });
 });
 
@@ -199,6 +229,14 @@ describe('build-time environment', () => {
     expect(source).toContain('process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY');
     expect(source).toContain('process.env.EXPO_PUBLIC_PORTAL_ORIGIN');
     expect(source).not.toContain('env = process.env');
+    // Outside comments, process.env appears only as those four member accesses.
+    const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+    expect(code.match(/process\.env\b(?:\.\w+)?/g)?.sort()).toEqual([
+      'process.env.EXPO_PUBLIC_APP_ENV',
+      'process.env.EXPO_PUBLIC_PORTAL_ORIGIN',
+      'process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY',
+      'process.env.EXPO_PUBLIC_SUPABASE_URL',
+    ]);
   });
 
   test('readEnv returns each variable under its own name', () => {
@@ -210,18 +248,24 @@ describe('build-time environment', () => {
     expect(wrong).toEqual([]);
   });
 
+  test('getConfig reads the build-time environment by default', () => {
+    Object.assign(process.env, STAGING);
+    expect(getConfig().supabaseUrl === STAGING.EXPO_PUBLIC_SUPABASE_URL).toBe(true);
+  });
+
   test('eas profiles set the env the guard reads', () => {
     const eas = JSON.parse(fs.readFileSync(path.join(root, 'eas.json'), 'utf8')) as {
-      build: Record<string, { env?: Record<string, string>; environment?: string }>;
+      build: Record<string, { env?: Record<string, string> }>;
     };
     expect(eas.build.local.env?.EXPO_PUBLIC_APP_ENV).toBe('local');
     expect(eas.build.staging.env?.EXPO_PUBLIC_APP_ENV).toBe('staging');
-    expect(Object.keys(eas.build).sort()).toEqual(['local', 'staging']);
-    for (const profile of Object.values(eas.build)) {
-      expect(Object.keys(profile.env ?? {})).toEqual(['EXPO_PUBLIC_APP_ENV']);
-    }
-    // Without `environment`, EAS gives a store build its `production` variables.
-    expect(eas.build.local.environment).toBe('development');
-    expect(eas.build.staging.environment).toBe('preview');
+    // The whole file: no other profile, and no URL or key anywhere in it. Without
+    // `environment`, EAS gives a store build its `production` variables.
+    expect(eas).toEqual({
+      build: {
+        local: { environment: 'development', env: { EXPO_PUBLIC_APP_ENV: 'local' } },
+        staging: { environment: 'preview', env: { EXPO_PUBLIC_APP_ENV: 'staging' } },
+      },
+    });
   });
 });
