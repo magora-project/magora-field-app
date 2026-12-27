@@ -11,7 +11,8 @@
 # The full start:
 #   1. stops the background processes a previous run recorded, only when the
 #      recorded PID still has the recorded start time and command;
-#   2. starts Docker if it is not running, copies the pinned storage-upload
+#   2. in a cloud session or CI, reserves the stack's ports; starts Docker if it
+#      is not running, copies the pinned storage-upload
 #      function and maps its supabase-js import to a local copy, then `supabase stop --no-backup` (a
 #      no-op when the stack is down) and `supabase start`: a fresh, empty stack
 #      with the current supabase/config.toml, whether or not one was running;
@@ -47,8 +48,8 @@ root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${root}" || { echo "STACK FAILED: cd to repo root"; exit 0; }
 SELF="${root}/scripts/lib/stack-body.sh"
 BOUNDED=(node "${root}/scripts/lib/bounded.mjs")
-# STACK_STATE_DIR is for unit tests only (tests/unit/supervision.test.ts and
-# localize-supabase-js.test.ts): they run `--fn` functions against a temporary
+# STACK_STATE_DIR is for unit tests only (tests/unit/supervision.test.ts,
+# localize-supabase-js.test.ts and reserve-ports.test.ts): they run `--fn` functions against a temporary
 # state directory.
 STATE="${STACK_STATE_DIR:-${root}/.stack}"
 LOG="${STATE}/session-start.log"
@@ -452,6 +453,27 @@ port_free() {
   [ "${rc}" -eq 7 ]
 }
 
+# reserve_ports: keeps the kernel from giving the stack's ports (every port in
+# supabase/config.toml) to outgoing connections. They sit in Linux's default
+# outgoing range (32768-60999), so a connection open while the stack starts, an
+# image pull for one, can hold a port, and `supabase start` then fails with
+# "address already in use". Binding a reserved port still works. The setting is
+# machine-wide and lasts until reboot, so this changes it only on a throwaway
+# machine (a cloud session or CI), and it keeps what is already reserved. A
+# connection that already holds a port keeps it.
+STACK_PORTS="54320-54324"
+reserve_ports() {
+  # STACK_RESERVED_PORTS_FILE is for tests/unit/reserve-ports.test.ts only.
+  local file="${STACK_RESERVED_PORTS_FILE:-/proc/sys/net/ipv4/ip_local_reserved_ports}" have
+  [ "${CI:-}" = "true" ] || [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || return 0
+  [ -e "${file}" ] || return 0
+  have="$(tr -d '[:space:]' < "${file}")" || return 1
+  case ",${have}," in *",${STACK_PORTS},"*) return 0 ;; esac
+  local sudo=()
+  [ -w "${file}" ] || sudo=(sudo -n)
+  printf '%s\n' "${have:+${have},}${STACK_PORTS}" | ${sudo[@]+"${sudo[@]}"} tee "${file}" > /dev/null
+}
+
 # portal_fetch_needed: 0 unless .portal/PIN names the pinned commit. An empty
 # or missing portal-pin.txt always needs the fetch, which then refuses it:
 # compared as is, it would equal the empty PIN of an interrupted refresh
@@ -580,7 +602,10 @@ EOF
 step "stop previous processes"
 stop_previous
 
-# ── 2. Docker, CLI, portal sources, supabase start ──────────────────────────
+# ── 2. Ports, Docker, CLI, portal sources, supabase start ───────────────────
+# Not fatal: without the reservation the start usually works, as it did before.
+step "reserve ports"
+bounded 15 bash "${SELF}" --fn reserve_ports 2>> "${LOG}" || note "could not reserve ports ${STACK_PORTS}; continuing"
 start_docker
 step "supabase CLI"
 command -v supabase > /dev/null 2>&1 || fail "supabase CLI (not installed: run scripts/cloud-setup.sh)"
