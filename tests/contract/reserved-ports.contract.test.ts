@@ -7,5 +7,8 @@ const throwaway = process.env.CI === 'true' || process.env.CLAUDE_CODE_REMOTE ==
 const onThrowawayLinux = throwaway && existsSync(FILE) ? test : test.skip;
 
 onThrowawayLinux('the stack start reserved its ports', () => {
-  expect(readFileSync(FILE, 'utf8').trim().split(',')).toContain('54320-54324');
+  // The kernel merges neighbouring ranges, so check each port, not the text.
+  const ranges = readFileSync(FILE, 'utf8').trim().split(',').map((r) => r.split('-').map(Number));
+  const reserved = (port: number) => ranges.some(([low, high = low]) => port >= low && port <= high);
+  expect([54320, 54321, 54322, 54323, 54324].filter((port) => !reserved(port))).toEqual([]);
 });

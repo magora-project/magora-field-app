@@ -460,7 +460,8 @@ port_free() {
 # "address already in use". Binding a reserved port still works. The setting is
 # machine-wide and lasts until reboot, so this changes it only on a throwaway
 # machine (a cloud session or CI), and it keeps what is already reserved. A
-# connection that already holds a port keeps it.
+# connection that already holds a port keeps it, for about a minute after it
+# closes too, so CI also runs this before its downloads (ci.yml).
 STACK_PORTS="54320-54324"
 reserve_ports() {
   # STACK_RESERVED_PORTS_FILE is for tests/unit/reserve-ports.test.ts only.

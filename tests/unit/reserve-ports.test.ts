@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -51,6 +51,20 @@ test('does nothing on a system without the setting', () => {
   expect(existsSync(file)).toBe(false);
 });
 
+test('reports a setting it cannot write', () => {
+  mkdirSync(file);
+  expect(reserve({ CI: 'true' }).status).not.toBe(0);
+});
+
+test('CI reserves the ports before it downloads anything', () => {
+  const ci = readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const contract = ci.slice(ci.indexOf('\n  contract:'));
+  const call = contract.indexOf('run: bash scripts/lib/stack-body.sh --fn reserve_ports\n');
+  expect(call).toBeGreaterThan(-1);
+  expect(call).toBeLessThan(contract.indexOf('actions/setup-node@'));
+  expect(call).toBeLessThan(contract.indexOf('run: bash scripts/cloud-setup.sh'));
+});
+
 test('the reserved range covers every port in supabase/config.toml', () => {
   writeFileSync(file, '\n');
   reserve({ CI: 'true' });
@@ -66,7 +80,7 @@ test('the reserved range covers every port in supabase/config.toml', () => {
 
 test('the full start reserves the ports before it starts Docker or Supabase', () => {
   const script = readFileSync(path.join(ROOT, 'scripts/lib/stack-body.sh'), 'utf8');
-  const call = script.search(/^bounded \d+ bash "\$\{SELF\}" --fn reserve_ports/m);
+  const call = script.search(/^bounded \d+ bash "\$\{SELF\}" --fn reserve_ports .*\|\| note /m);
   expect(call).toBeGreaterThan(-1);
   expect(call).toBeLessThan(script.search(/^start_docker$/m));
   expect(call).toBeLessThan(script.search(/^run_step "supabase start"/m));
