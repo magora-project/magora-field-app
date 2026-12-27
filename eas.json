@@ -1,0 +1,16 @@
+{
+  "build": {
+    "local": {
+      "environment": "development",
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "local"
+      }
+    },
+    "staging": {
+      "environment": "preview",
+      "env": {
+        "EXPO_PUBLIC_APP_ENV": "staging"
+      }
+    }
+  }
+}
