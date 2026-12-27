@@ -46,3 +46,6 @@ export const colors: Record<'light' | 'dark', Record<ColorRole, string>> = {
     poster_wine: '#4E1623',
   },
 };
+
+// Tab labels on the dark chrome. DESIGN.md gives this colour in prose, not as a token.
+export const chromeLabel = '#C9CBA6';

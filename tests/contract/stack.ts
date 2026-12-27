@@ -70,7 +70,12 @@ async function mailpit(pathAndQuery: string, init?: RequestInit): Promise<Respon
   return res;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Deletes the mail held for `email`, so the next code read is one sent after this. */
+export async function clearMail(email: string): Promise<void> {
+  await mailpit(`/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`, { method: 'DELETE' });
+}
 
 /**
  * Waits for the one-time code Supabase Auth sent to `email`, read from the local
@@ -100,7 +105,7 @@ export async function readOtpFromMailpit(email: string, timeoutMs = 15_000): Pro
   throw new Error(`no email for ${email} in Mailpit after ${timeoutMs} ms: ${NOT_STARTED}`);
 }
 
-function isOtpRateLimit(error: { status?: number; message: string }): boolean {
+export function isOtpRateLimit(error: { status?: number; message: string }): boolean {
   return error.status === 429 || /only request this after/i.test(error.message);
 }
 
@@ -109,8 +114,7 @@ export async function signInWithEmailOtp(
   email: string,
   client: SupabaseClient = localClient(),
 ): Promise<Session> {
-  // Clear old mail for this address so the code we read is the one sent now.
-  await mailpit(`/api/v1/search?query=${encodeURIComponent(`to:"${email}"`)}`, { method: 'DELETE' });
+  await clearMail(email);
   // Auth allows one code per address per max_frequency (supabase/config.toml,
   // 1s). A run started right after another one's sign-in can hit that window
   // ("you can only request this after N seconds", HTTP 429): wait it out.
