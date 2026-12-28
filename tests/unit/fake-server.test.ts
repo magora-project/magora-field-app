@@ -37,7 +37,13 @@ const postInsight = (port: number, body: string, headers: Record<string, string>
     const req = http.request({ host: '127.0.0.1', port, path: '/api/insight', method: 'POST', headers }, (res) => {
       let text = '';
       res.on('data', (chunk) => (text += chunk));
-      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text) }));
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, body: JSON.parse(text) });
+        } catch {
+          reject(new Error(`${res.statusCode}, not JSON: ${text}`));
+        }
+      });
     });
     req.on('error', reject);
     req.end(body);
