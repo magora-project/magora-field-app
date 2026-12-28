@@ -36,6 +36,12 @@ function partialPortal(dir: string): void {
   fs.mkdirSync(path.join(dir, '.portal', 'supabase', 'migrations'), { recursive: true });
 }
 
+test('the API contract names the pinned commit, and no other', () => {
+  const pin = fs.readFileSync(path.join(root, 'portal-pin.txt'), 'utf8').trim();
+  const contract = fs.readFileSync(path.join(root, 'docs/api-contract.md'), 'utf8');
+  expect([...new Set(contract.match(/\b[0-9a-f]{40}\b/g))]).toEqual([pin]);
+});
+
 describe('portal pin', () => {
   let dir = '';
 
