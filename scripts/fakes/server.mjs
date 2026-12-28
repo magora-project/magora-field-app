@@ -102,6 +102,20 @@ async function handleJob(job) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-](\d{2}):?(\d{2}))$/;
+
+// Copied from the portal (api/_insight/vocabulary.mjs), so a timestamp it would
+// refuse, such as one with no time zone, fails here too.
+function isRealTimestamp(t) {
+  const m = typeof t === 'string' ? ISO.exec(t) : null;
+  if (!m) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return false;
+  if (h > 23 || mi > 59 || se > 59) return false;
+  if (m[9] !== undefined && (Number(m[9]) > 23 || Number(m[10]) > 59)) return false;
+  return !Number.isNaN(Date.parse(t));
+}
+
 const refuse = (status, error) => ({ status, body: { error } });
 
 // The caller's session, checked with Auth as the portal's verifyCaller does.
@@ -136,7 +150,7 @@ async function insightFor(body, req) {
 
   const refused = await refuseCaller(req);
   if (refused) return refused;
-  if (typeof body.detected_at !== 'string' || Number.isNaN(Date.parse(body.detected_at))) {
+  if (!isRealTimestamp(body.detected_at)) {
     return refuse(400, 'detected_at is not an ISO-8601 timestamp');
   }
   // The portal looks up nearby species itself when it has coordinates.

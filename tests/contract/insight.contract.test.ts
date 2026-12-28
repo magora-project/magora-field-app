@@ -7,7 +7,7 @@
 import { randomUUID } from 'crypto';
 import type { Session } from '@supabase/supabase-js';
 
-import { createCompleteDraft, portalOrigin, resetListens, signInTestUser, userClient } from './stack';
+import { createCompleteDraft, portalOrigin, resetListens, serviceClient, signInTestUser, userClient } from './stack';
 
 jest.setTimeout(60_000);
 
@@ -54,14 +54,26 @@ test('an unposted Listen needs a signed-in user', async () => {
 
 test('an unposted Listen is described by the request, so its fields are checked', async () => {
   const base = { kind: 'mobile_detection', id: draft };
-  expect(await insight({ ...base, ...fields, detected_at: undefined }, session.access_token)).toEqual({
-    status: 400,
-    body: { error: 'detected_at is not an ISO-8601 timestamp' },
-  });
-  expect(await insight({ ...base, detected_at: fields.detected_at }, session.access_token)).toEqual({
-    status: 400,
-    body: { error: 'species or nearby required' },
-  });
+  // Missing, date only, no time zone, and a day that does not exist.
+  for (const detected_at of [undefined, '2026-12-28', '2026-12-28T14:00:00', '2026-02-30T14:00:00Z']) {
+    expect(await insight({ ...base, ...fields, detected_at }, session.access_token)).toEqual({
+      status: 400,
+      body: { error: 'detected_at is not an ISO-8601 timestamp' },
+    });
+  }
+  // The session is checked before the fields.
+  expect((await insight(base)).status).toBe(401);
+
+  const { species, lat, lon, detected_at } = fields;
+  for (const heard of [{}, { lat }]) {
+    expect(await insight({ ...base, detected_at, ...heard }, session.access_token)).toEqual({
+      status: 400,
+      body: { error: 'species or nearby required' },
+    });
+  }
+  for (const heard of [{ species }, { lat, lon }]) {
+    expect((await insight({ ...base, detected_at, ...heard }, session.access_token)).status).toBe(200);
+  }
 });
 
 test('a posted Listen needs no sign-in and only its id', async () => {
@@ -69,6 +81,11 @@ test('a posted Listen needs no sign-in and only its id', async () => {
   const { error } = await userClient(session).from('mobile_detections').update({ published: true }).eq('id', id);
   expect(error).toBeNull();
   expect(await insight({ kind: 'mobile_detection', id })).toEqual({ status: 200, body: TEXT });
+
+  // A stored insight comes back as is.
+  const stored = await serviceClient().rpc('set_detection_insight', { detection_id: id, insight_text: 'Stored text.' });
+  expect(stored.error).toBeNull();
+  expect(await insight({ kind: 'mobile_detection', id })).toEqual({ status: 200, body: { insight: 'Stored text.' } });
 });
 
 test('an id with no Listen is treated as unposted', async () => {

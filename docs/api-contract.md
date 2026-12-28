@@ -59,13 +59,14 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 - **Server behaviour, any other Listen** (a draft, an unposted or quarantined Listen, a failed read, or a row that fails the vocabulary check): the session is checked first. The prompt is then built from the request's fields, reduced by the same `sanitizeListenRow`, plus `observer_notes` cut to 1,000 characters. The server looks up nearby species from `lat` and `lon` itself. The text is never stored. So an insight on a draft is a preview, and the stored insight is generated after the post. The server does not check that the caller owns the Listen `id`: it uses only what the caller sent.
 - **Response:** `200 { "insight": "<text>" }`. Refusals are `{ "error": "<message>" }`:
   - `400` `valid kind and uuid id required` (unknown `kind`, or a non-uuid `id`); `kind or mobile required` (neither in the body); `detected_at is not an ISO-8601 timestamp`; `species or nearby required` (nothing heard, and no nearby species found);
-  - `401` `Sign in to generate an insight for this Listen` (no token); `Invalid or expired session` (a token Auth refuses);
-  - `503` `Could not check your session, try again` (Auth did not answer);
+  - `401` `Sign in to generate an insight for this Listen` (no token); `Invalid or expired session` (any error answer from Auth, so an Auth outage can cause it too: never sign the user out on it);
+  - `503` `Could not check your session, try again` (Auth did not answer, or its answer could not be read);
   - `502` `Claude API error` (the model API answered with a non-OK status);
-  - `405` `POST only`.
+  - `405` `POST only`;
+  - `404` `detection not found` is for `kind: 'node_detection'` only, which the app does not send.
 - **Failures:** a failed save is logged and does not change the response. Other failures are not mapped: at the pin, a model fetch that rejects or a malformed model response throws out of `handler`, so the hosting platform's own error comes back instead. The app treats any non-200 as a failed insight.
 - **No client write-back:** the app never writes `insight`. `set_detection_insight` is executable by `service_role` only (`42501` for anon and authenticated), and the `guard_insight` trigger drops an `insight` value written by a client role. The app's insight is the response text; the stored one is read back from `public_mobile_detections`.
-- **Local:** the fake answers with `{ "insight": "The wash is busy this morning." }`, or a public row's stored insight, and stores nothing. It applies the sign-in rule and the refusals above, except `502`. It accepts only `kind: 'mobile_detection'`, does not reduce species to the portal's label list, and takes any request with coordinates as having nearby species.
+- **Local:** the fake answers with `{ "insight": "The wash is busy this morning." }`, or a public row's stored insight, and stores nothing. It applies the sign-in rule and the refusals above, except `502`. It accepts only `kind: 'mobile_detection'`, does not filter species by the portal's label list, hidden list or `MIN_CONFIDENCE`, and takes any request with coordinates as having nearby species.
 
 ## 7. Map, Place, Today (read-only)
 
