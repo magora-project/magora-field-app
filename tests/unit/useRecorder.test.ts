@@ -746,6 +746,32 @@ describe('unmounting', () => {
     expect(next.now.machine.state).toBe('recording');
   });
 
+  test.each([
+    ['recording', false],
+    ['still starting', true],
+  ])('a second screen cannot record while the first is %s', async (_name, starting) => {
+    const gate = deferred();
+    if (starting) mockNative.prepare = () => gate.promise;
+    const first = await open();
+    const firstNative = mockNative;
+    await first.tap('start');
+    mockNative = new FakeRecorder();
+    const second = await open();
+    await second.tap('start');
+    await act(async () => gate.resolve());
+    await pass(20 * SECOND);
+    expect(second.now).toMatchObject({ machine: { state: 'ready' }, problem: 'start-failed' });
+    expect(first.now.machine.state).toBe('recording');
+    expect(firstNative.isRecording).toBe(true);
+    expect(mockCalls.filter((call) => call === 'record')).toHaveLength(1);
+    expect(mockCalls).not.toContain('mode off');
+
+    await first.stop();
+    expect(first.now.uri).not.toBeNull();
+    await second.start();
+    expect(second.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
+  });
+
   test('while start is preparing records nothing', async () => {
     const gate = deferred();
     mockNative.prepare = () => gate.promise;

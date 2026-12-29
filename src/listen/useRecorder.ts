@@ -49,7 +49,8 @@ const IDLE_MODE: Partial<AudioMode> = {
 /**
  * - `permission-denied`: the microphone was refused; `start` can ask again.
  * - `permission-blocked`: refused, and only the phone's Settings can allow it.
- * - `start-failed`: nothing was recorded, for example because of a phone call.
+ * - `start-failed`: nothing was recorded, for example because of a phone call, or
+ *   because another screen is recording.
  * - `take-lost`: the take was long enough to keep, but its audio could not be saved.
  */
 export type RecorderProblem = 'permission-denied' | 'permission-blocked' | 'start-failed' | 'take-lost';
@@ -92,10 +93,14 @@ type Take = {
 };
 
 /**
- * `released` settles once the last take has stopped and left recording mode. The mode
- * is the whole app's, so this is too: a screen opened next must also wait for it.
+ * The audio mode is the whole app's, so who has the microphone is too: one screen's take
+ * must not end another's. `take` is the one recording now. `released` settles once the
+ * last one has left recording mode, or has finished starting.
  */
-const microphone = { released: Promise.resolve() };
+const microphone: { take: Take | null; released: Promise<void> } = {
+  take: null,
+  released: Promise.resolve(),
+};
 
 function newTake(recorder: AudioRecorder): Take {
   let onFinished: Take['onFinished'] = () => {};
@@ -237,6 +242,7 @@ export function useRecorder(): Recorder {
       if (take.phase !== 'recording') return;
       take.phase = 'ended';
       current.current = null;
+      microphone.take = null;
       clearInterval(take.poll);
       let keep = false;
       const length = finalLength(take);
@@ -278,6 +284,7 @@ export function useRecorder(): Recorder {
   const run = useCallback(
     (take: Take) => {
       take.phase = 'recording';
+      microphone.take = take;
       show({ uri: null });
       send({ type: 'start' });
       take.poll = setInterval(() => {
@@ -362,6 +369,8 @@ export function useRecorder(): Recorder {
     const beginning = (async () => {
       await before;
       if (take.phase === 'ended') return null;
+      // Another screen's. Waiting would start this one minutes after the tap.
+      if (microphone.take) return 'start-failed';
       // Set since the tap, so it is the take before that was lost.
       return latest.current.problem ?? begin(take);
     })();
