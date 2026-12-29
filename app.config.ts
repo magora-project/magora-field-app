@@ -32,6 +32,13 @@ const config: ExpoConfig = {
         imageWidth: 76,
       },
     ],
+    [
+      'expo-audio',
+      {
+        microphonePermission: 'Magora listens to the place around you to hear who is singing.',
+        enableBackgroundRecording: true,
+      },
+    ],
     ...(localBuild ? [['expo-build-properties', { android: { usesCleartextTraffic: true } }] as [string, unknown]] : []),
   ],
   experiments: {

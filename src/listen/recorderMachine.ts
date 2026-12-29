@@ -11,6 +11,10 @@ export type Machine = {
   reason?: 'too-short' | 'max-length';
 };
 
+/**
+ * Events carry no take identity, so `reduce` cannot tell one take's from the
+ * next's. After `start`, never send an event that belongs to an earlier take.
+ */
 export type RecEvent =
   | { type: 'start' }
   /**
