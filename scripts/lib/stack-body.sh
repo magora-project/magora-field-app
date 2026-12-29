@@ -21,7 +21,8 @@
 #      20260625_baseline_prehistory.sql fails this step), then
 #      supabase/seed.sql. So every run starts from the same seeded state;
 #   4. writes .env.local from `supabase status` (the local stack's throwaway keys);
-#   5. starts `supabase functions serve storage-upload` (the pinned function) and
+#   5. removes the edge runtime `supabase start` runs, then starts
+#      `supabase functions serve storage-upload` (the pinned function) and
 #      scripts/fakes/server.mjs in the background, each in its own session
 #      (scripts/lib/spawn-daemon.mjs), so the deadline's group kill never reaches
 #      them. Their logs and PID files are in .stack/ (gitignored).

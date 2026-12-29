@@ -17,5 +17,9 @@ test("the stack start removes supabase start's edge runtime before it serves sto
   ];
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  expect(script).toContain('EDGE_CONTAINER="supabase_edge_runtime_${PROJECT_ID}"');
+  // Set once and used once: a later removal would take down the served copy.
+  expect(lines.filter((line) => line.includes('EDGE_CONTAINER='))).toEqual([
+    'EDGE_CONTAINER="supabase_edge_runtime_${PROJECT_ID}"',
+  ]);
+  expect(script.split('${EDGE_CONTAINER}')).toHaveLength(2);
 });
