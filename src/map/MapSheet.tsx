@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Animated, PanResponder, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, PanResponder, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useColors } from '../theme/useColors';
 
@@ -9,12 +9,16 @@ export type Heights = Record<Level, number>;
 
 // The least of the list worth opening the sheet for.
 const LIST_MIN = 120;
+// The least of the map to leave: Google's map fails if it is moved while it has no height.
+const MAP_MIN = 80;
+// The most of the space the header takes. With large text it scrolls.
+const HEADER_MOST = 0.45;
 const SETTLE_MS = 200;
 
 /** The three heights in a space `room` high: just the header, half the space, and all of it. */
 export function sheetHeights(room: number, header: number): Heights {
   const peek = Math.min(header, room);
-  return { peek, half: Math.min(room, Math.max(room / 2, peek + LIST_MIN)), full: room };
+  return { peek, half: Math.max(peek, Math.min(room - MAP_MIN, Math.max(room / 2, peek + LIST_MIN))), full: room };
 }
 
 /** The level a drag ends at: the nearest one to where the sheet was heading. */
@@ -37,6 +41,8 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
   const colors = useColors();
   const rest = heights[level];
   const [height] = useState(() => new Animated.Value(rest));
+  const [content, setContent] = useState(0);
+  const headerMost = heights.full * HEADER_MOST;
   const [still, setStill] = useState(false);
 
   useEffect(() => {
@@ -67,11 +73,18 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
   return (
     <Animated.View style={[styles.sheet, { height, backgroundColor: colors.background, borderColor: colors.muted }]}>
       <View
+        testID="sheet header"
         {...drag.pan.panHandlers}
         onLayout={({ nativeEvent }) => onHeaderHeight(Math.ceil(nativeEvent.layout.height))}
         style={styles.header}>
         <View style={[styles.grip, { backgroundColor: colors.primary }]} />
-        {header}
+        <ScrollView
+          // Only when it must: otherwise it would take the drag that moves the sheet.
+          scrollEnabled={content > headerMost}
+          onContentSizeChange={(_width, tall) => setContent(tall)}
+          style={[styles.status, { maxHeight: headerMost }]}>
+          {header}
+        </ScrollView>
       </View>
       {/* Not drawn at the lowest height, or a screen reader would reach rows no one can see. */}
       {level === 'peek' ? null : <View style={styles.body}>{children}</View>}
@@ -91,6 +104,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: { paddingHorizontal: 24, paddingBottom: 12, gap: 8 },
+  status: { flexGrow: 0 },
   grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: 8 },
   body: { flex: 1 },
 });

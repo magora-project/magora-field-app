@@ -57,8 +57,9 @@ export function regionToBox({ latitude, longitude, latitudeDelta, longitudeDelta
   if (![latitude, longitude, latitudeDelta, longitudeDelta].every(Number.isFinite) || latitudeDelta <= 0) return null;
   const south = Math.max(-90, latitude - latitudeDelta / 2);
   const north = Math.min(90, latitude + latitudeDelta / 2);
-  // On Android the span is east minus west, so it is negative across the antimeridian.
-  const span = longitudeDelta < 0 ? longitudeDelta + 360 : longitudeDelta;
+  // On Android the span is east minus west, so it is negative across the antimeridian,
+  // and 0 for the whole world, whose two edges are the same line.
+  const span = longitudeDelta <= 0 ? longitudeDelta + 360 : longitudeDelta;
   if (span >= 360) return { south, north, west: -180, east: 180 };
   return { south, north, west: wrap(longitude - span / 2), east: wrap(longitude + span / 2) };
 }
@@ -70,11 +71,20 @@ const MIN_SPAN = 0.2;
 export function regionAround(points: LatLon[]): Region | null {
   if (!points.length) return null;
   const lats = points.map(({ lat }) => lat);
-  const lons = points.map(({ lon }) => lon);
-  const [south, north, west, east] = [Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons)];
+  const [south, north] = [Math.min(...lats), Math.max(...lats)];
+  // The short way round: from the far side of the widest empty stretch, eastwards.
+  const lons = points.map(({ lon }) => lon).sort((a, b) => a - b);
+  let west = lons[0];
+  let east = lons[lons.length - 1];
+  let widest = west + 360 - east;
+  for (let i = 1; i < lons.length; i++) {
+    if (lons[i] - lons[i - 1] <= widest) continue;
+    widest = lons[i] - lons[i - 1];
+    [west, east] = [lons[i], lons[i - 1] + 360];
+  }
   return {
     latitude: (south + north) / 2,
-    longitude: (west + east) / 2,
+    longitude: wrap((west + east) / 2),
     // Apple Maps throws on a span over 180 by 360 degrees.
     latitudeDelta: Math.min(170, Math.max(MIN_SPAN, (north - south) * 1.4)),
     longitudeDelta: Math.min(350, Math.max(MIN_SPAN, (east - west) * 1.4)),

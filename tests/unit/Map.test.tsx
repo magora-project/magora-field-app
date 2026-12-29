@@ -1,9 +1,9 @@
 // The Map screens with the reads and the native map replaced. The real reads run in
 // tests/contract/map.contract.test.ts and the web list in tests/smoke/map.smoke.spec.ts.
 // No test draws the native map.
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { Platform } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import * as maps from 'react-native-maps';
 
 import { MapError, type Node, type PublicListen } from '../../src/data/map';
@@ -69,12 +69,26 @@ function holdListens(): Deferred[] {
 }
 
 const tick = (ms = 0) => act(() => jest.advanceTimersByTimeAsync(ms));
-const moveTo = (region: Region) => act(() => screen.getByTestId('map').props.onRegionChangeComplete(region));
+const reported = (region: Region) => act(() => screen.getByTestId('map').props.onRegionChangeComplete(region));
+/** Someone moves the map by hand. */
+async function moveTo(region: Region) {
+  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await reported(region);
+}
+const layout = (testID: string, height: number) =>
+  act(() => screen.getByTestId(testID).props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height } } }));
+const mapBottom = () => StyleSheet.flatten(screen.getByTestId('map space').props.style).bottom;
 const press = (name: string) => fireEvent.press(screen.getByRole('button', { name }));
 
 /** Opens a screen with room to lay the sheet out. */
 async function open(Screen: () => React.JSX.Element = MapScreen) {
   await renderRouter({ _layout: () => <Stack />, index: Screen, other: () => null }, { initialUrl: '/' });
+  await tick();
+}
+
+async function leaveAndReturn() {
+  await act(async () => router.push('/other'));
+  await act(async () => router.back());
   await tick();
 }
 
@@ -101,13 +115,36 @@ describe('the map', () => {
     for (const name of ['Cottonwood Wash', 'Spruce Gulch post', 'Cactus Wren']) expect(screen.getByTestId(`pin ${name}`)).toBeTruthy();
   });
 
-  test('its own first area is ignored until the pins are in', async () => {
+  test('the list has everything until someone moves the map, whatever area it reports', async () => {
+    await open();
+    await reported(BIG_BEND);
+    await tick(1_000);
+    expect(mockListens).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
+    expect(screen.queryByText('Other places')).toBeNull();
+  });
+
+  test('someone who moves it while the pins load is not pulled away', async () => {
     const reads = holdListens();
     await open();
     await moveTo(BIG_BEND);
-    await tick(1_000);
-    expect(reads).toHaveLength(1);
-    expect(reads[0].signal.aborted).toBe(false);
+    await tick(400);
+    await act(async () => reads[reads.length - 1].resolve([]));
+    expect(animateToRegion).not.toHaveBeenCalled();
+  });
+
+  test('it never asks where the person is', async () => {
+    await open();
+    expect(Object.keys(screen.getByTestId('map').props)).not.toContain('showsUserLocation');
+  });
+
+  test('Listens out of view are not listed', async () => {
+    mockListens.mockResolvedValue([listen('a', 29.25, -103.25), listen('b', 39.6, -105.6, [heard('Verdin')])]);
+    await open();
+    expect(screen.getByText('Verdin')).toBeTruthy();
+    await moveTo(BIG_BEND);
+    expect(screen.queryByText('Verdin')).toBeNull();
+    expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
   });
 
   test('moving within a complete answer asks the server nothing', async () => {
@@ -125,6 +162,11 @@ describe('the map', () => {
     expect(screen.getByRole('header', { name: 'Other places' })).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: /Spruce Gulch post/ }));
     expect(animateToRegion).toHaveBeenLastCalledWith(expect.objectContaining({ latitude: 39.63, longitude: -105.59 }));
+    // It stays where it is in the list, marked, and the map's new area counts.
+    expect(screen.queryByText('Chosen on the map')).toBeNull();
+    expect(screen.getByRole('button', { name: /Spruce Gulch post/ })).toBeSelected();
+    await reported({ ...BIG_BEND, latitude: 39.63, longitude: -105.59 });
+    expect(screen.getByText('1 place, 0 Listens in view')).toBeTruthy();
   });
 
   test('an offline place says so', async () => {
@@ -140,14 +182,24 @@ describe('the map', () => {
     expect(headers.slice(0, 2)).toEqual(['Map', 'Chosen on the map']);
   });
 
+  test('a chosen Listen that is taken back is not kept', async () => {
+    await open();
+    await act(() => screen.getByTestId('pin Cactus Wren').props.onPress());
+    expect(screen.getByText('Chosen on the map')).toBeTruthy();
+    mockListens.mockResolvedValue([]);
+    await leaveAndReturn();
+    expect(screen.queryByText('Chosen on the map')).toBeNull();
+    expect(screen.queryByText('Cactus Wren')).toBeNull();
+  });
+
   test('only confident voices that are not hidden are shown, the surest first', async () => {
     mockListens.mockResolvedValue([
-      listen('mixed', 29.25, -103.25, [heard('Verdin', 0.5), heard('Human vocal', 0.99), heard('Canyon Towhee', 0.7), heard('House Finch', 0.29)]),
+      listen('mixed', 29.25, -103.25, [heard('Verdin', 0.5), heard('Human vocal', 0.99), heard('Canyon Towhee', 0.3), heard('House Finch', 0.29)]),
       listen('hidden', 29.25, -103.25, [heard('Dog', 0.9), heard('House Finch', 0.1)]),
       { ...listen('empty', 29.25, -103.25), species: null },
     ]);
     await open();
-    expect(screen.getByText('Canyon Towhee and 1 other')).toBeTruthy();
+    expect(screen.getByText('Verdin and 1 other')).toBeTruthy();
     expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
     expect(screen.queryByText(/Human|Dog|House Finch/)).toBeNull();
     expect(screen.getByText('Listen · 2d ago · @fieldtest')).toBeTruthy();
@@ -184,6 +236,28 @@ describe('more Listens than one answer holds', () => {
     expect(screen.queryByText(/there may be more/)).toBeNull();
   });
 
+  test('loading again changes neither the note nor the size of the map, which would load again', async () => {
+    mockListens.mockResolvedValue(many);
+    await open();
+    await layout('room', 700);
+    await layout('sheet header', 260);
+    await moveTo(BIG_BEND);
+    await tick(400);
+    const bottom = mapBottom();
+    expect(bottom).toBe(380);
+    const reads = holdListens();
+    await moveTo({ ...BIG_BEND, latitudeDelta: 0.9 });
+    expect(screen.getByText(/there may be more/)).toBeTruthy();
+    await layout('sheet header', 180);
+    expect(mapBottom()).toBe(bottom);
+    await tick(400);
+    // The same area again, as after a change of size, is not read again.
+    await act(async () => reads[0].resolve(many));
+    await reported({ ...BIG_BEND, latitudeDelta: 0.9 });
+    await tick(1_000);
+    expect(reads).toHaveLength(1);
+  });
+
   test('a slow, older answer never replaces a newer one', async () => {
     mockListens.mockResolvedValue(many);
     await open();
@@ -202,7 +276,7 @@ describe('more Listens than one answer holds', () => {
   test('a full answer with no voice to show is not called empty', async () => {
     mockListens.mockResolvedValue(Array.from({ length: 50 }, (_, i) => listen(`d${i}`, 29.25, -103.25, [heard('Dog')])));
     await open();
-    expect(screen.queryByText(/No Listens were posted/)).toBeNull();
+    expect(screen.queryByText(/There are no Listens/)).toBeNull();
     expect(screen.getByText(/there may be more/)).toBeTruthy();
   });
 });
@@ -213,7 +287,7 @@ describe('what it says while and when there is nothing', () => {
     mockNodes.mockReturnValue(new Promise(() => {}));
     await open();
     expect(screen.getByText('Looking for places…, looking for Listens…')).toBeTruthy();
-    expect(screen.queryByText(/There are no|No Listens/)).toBeNull();
+    expect(screen.queryByText(/There are no/)).toBeNull();
   });
 
   test('empty', async () => {
@@ -221,7 +295,7 @@ describe('what it says while and when there is nothing', () => {
     mockListens.mockResolvedValue([]);
     await open();
     expect(screen.getByText('There are no places yet.')).toBeTruthy();
-    expect(screen.getByText('No Listens were posted in the last 30 days.')).toBeTruthy();
+    expect(screen.getByText('There are no Listens to show from the last 30 days.')).toBeTruthy();
   });
 
   test('offline, then back', async () => {
@@ -231,7 +305,7 @@ describe('what it says while and when there is nothing', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Places and Listens could not be loaded. Check your connection, then try again.',
     );
-    expect(screen.queryByText(/There are no|No Listens/)).toBeNull();
+    expect(screen.queryByText(/There are no/)).toBeNull();
     mockNodes.mockResolvedValue([WASH]);
     mockListens.mockResolvedValue([]);
     await press('Try again');
@@ -255,10 +329,7 @@ describe('what it says while and when there is nothing', () => {
     await open();
     mockNodes.mockRejectedValue(new MapError('unreachable'));
     mockListens.mockRejectedValue(new MapError('unreachable'));
-    const { router } = jest.requireActual<typeof import('expo-router')>('expo-router');
-    await act(async () => router.push('/other'));
-    await act(async () => router.back());
-    await tick();
+    await leaveAndReturn();
     expect(mockListens).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('alert')).toHaveTextContent(/What is shown may be old or incomplete\.$/);
     expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
@@ -273,8 +344,9 @@ describe('the sheet', () => {
     await open();
     await fireEvent.press(more());
     expect(more()).toBeDisabled();
-    // The sheet covers the map now, so a screen reader must not go there.
-    expect(screen.queryByTestId('map')).toBeNull();
+    // The sheet covers the map now, so neither phone's screen reader may go there.
+    const space = screen.getByTestId('map space', { includeHiddenElements: true });
+    expect(space.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' });
     await fireEvent.press(less());
     expect(screen.getByTestId('map')).toBeTruthy();
     await fireEvent.press(less());
@@ -292,10 +364,18 @@ describe('the sheet', () => {
     expect(screen.getByRole('header', { name: 'Chosen on the map' })).toBeTruthy();
   });
 
-  test('heights fit the space, also with a tall header', () => {
+  test('choosing a row on a full sheet uncovers the map', async () => {
+    await open();
+    await fireEvent.press(more());
+    await fireEvent.press(screen.getByRole('button', { name: /Cottonwood Wash/ }));
+    expect(more()).toBeEnabled();
+    expect(screen.getByTestId('map')).toBeTruthy();
+  });
+
+  test('heights leave room for the list and the map, also with a tall header', () => {
     expect(sheetHeights(700, 180)).toEqual({ peek: 180, half: 350, full: 700 });
-    expect(sheetHeights(700, 400)).toEqual({ peek: 400, half: 520, full: 700 });
-    expect(sheetHeights(300, 400)).toEqual({ peek: 300, half: 300, full: 300 });
+    expect(sheetHeights(700, 315)).toEqual({ peek: 315, half: 435, full: 700 });
+    expect(sheetHeights(300, 135)).toEqual({ peek: 135, half: 220, full: 300 });
   });
 
   test('a drag ends at the nearest height', () => {

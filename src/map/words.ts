@@ -41,7 +41,7 @@ export function emptyLine(what: 'places' | 'listens', data: MapData): string | n
   if (what === 'places') return data.everywhere ? 'There are no places yet.' : 'There are no places here.';
   // The newest ones had no voice to show, so there can still be some that do.
   if (data.mayMissListens) return null;
-  return `No Listens were posted${data.everywhere ? '' : ' here'} in the last ${LISTEN_DAYS} days.`;
+  return `There are no Listens to show${data.everywhere ? '' : ' here'} from the last ${LISTEN_DAYS} days.`;
 }
 
 /** The state of the whole map. `canMove`: there is a map to zoom. */

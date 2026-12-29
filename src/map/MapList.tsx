@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import type { Node } from '../data/map';
@@ -38,28 +39,38 @@ function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin
   );
 }
 
+type Props = { data: MapData; chosen?: Pin | null; tapped?: boolean; onShow?: (pin: Pin) => void };
+
 /**
  * Everything on the map as a list: what is in view, then the places that are not, so that
- * every pin can be reached without touching the map. `chosen` comes first.
+ * every pin can be reached without touching the map. `chosen` is marked, and
+ * comes first if it was `tapped` on the map. A chosen row stays put: a screen reader is on it.
  */
-export function MapList({ data, chosen, onShow }: { data: MapData; chosen?: Pin | null; onShow?: (pin: Pin) => void }) {
+export function MapList({ data, chosen, tapped, onShow }: Props) {
   const colors = useColors();
   const { places, listens, area, everywhere } = data;
+  const list = useRef<SectionList<Pin>>(null);
+  const top = chosen && tapped ? pinKey(chosen) : null;
+  useEffect(() => {
+    if (top) list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+  }, [top]);
   const inView = places.filter((node) => inBox(node, area));
   const elsewhere = places.filter((node) => !inBox(node, area));
-  const sections: { title: string; data: Pin[]; empty?: string | null }[] = [
-    { title: everywhere ? 'Places' : 'Places in view', data: inView.map(place), empty: emptyLine('places', data) },
+  const sections: { title: string; key: string; data: Pin[]; empty?: string | null }[] = [
+    { key: 'places', title: everywhere ? 'Places' : 'Places in view', data: inView.map(place), empty: emptyLine('places', data) },
     {
+      key: 'listens',
       title: `Listens${everywhere ? '' : ' in view'}, last ${LISTEN_DAYS} days`,
       data: listens.map(listen),
       empty: emptyLine('listens', data),
     },
   ];
-  if (chosen) sections.unshift({ title: 'Chosen on the map', data: [chosen] });
-  if (elsewhere.length) sections.push({ title: 'Other places', data: elsewhere.map(place) });
+  if (chosen && tapped) sections.unshift({ key: 'chosen', title: 'Chosen on the map', data: [chosen] });
+  if (elsewhere.length) sections.push({ key: 'others', title: 'Other places', data: elsewhere.map(place) });
 
   return (
     <SectionList
+      ref={list}
       style={styles.list}
       contentContainerStyle={styles.content}
       sections={sections}

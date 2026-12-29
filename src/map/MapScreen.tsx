@@ -4,11 +4,11 @@ import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-nativ
 import MapView, { Marker } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { type LatLon, type Region, regionAround, regionToBox, WORLD } from '../lib/geo';
+import { inBox, type LatLon, type Region, regionAround, regionToBox, WORLD } from '../lib/geo';
 import { fontFamily } from '../theme/fonts';
 import { colors as themes } from '../theme/tokens';
 import { useColors } from '../theme/useColors';
-import { MapList, type Pin, pinKey } from './MapList';
+import { MapList, type Pin } from './MapList';
 import { type Level, LEVELS, MapSheet, sheetHeights } from './MapSheet';
 import { Button, MapStatus } from './MapStatus';
 import { useMapData } from './useMapData';
@@ -18,6 +18,7 @@ import { listenLine, listenTitle, placeLine } from './words';
 const START: Region = { latitude: 39.5, longitude: -105.5, latitudeDelta: 25, longitudeDelta: 25 };
 // The map keeps its light look in dark mode: the brand has no dark map yet (design/DESIGN.md, caliche).
 const pins = themes.light;
+const RESIZE_MS = 100;
 const SAID: Record<Level, string> = { peek: 'List closed', half: 'List half open', full: 'List fully open' };
 
 /** Google's map crashes on Android without a key (docs/android-map-key.md). Apple's needs none. */
@@ -33,10 +34,15 @@ export function MapScreen() {
   const drawn = canDraw();
 
   const [chosen, setChosen] = useState<Pin | null>(null);
+  // Chosen by its pin, not by its row.
+  const [tapped, setTapped] = useState(false);
   const [level, setLevel] = useState<Level>('half');
   const [room, setRoom] = useState(0);
   const [header, setHeader] = useState(0);
   const heights = useMemo(() => sheetHeights(room, header), [room, header]);
+  // Only ever taller: the header's text changes with each read, and a map that changed size
+  // with it would report a new area, which is a new read, and so on for good.
+  const headerHeight = useCallback((height: number) => setHeader((last) => Math.max(last, height)), []);
   const step = (by: 1 | -1) => {
     const next = LEVELS[LEVELS.indexOf(level) + by];
     setLevel(next);
@@ -45,8 +51,11 @@ export function MapScreen() {
 
   const map = useRef<MapView>(null);
   const [ready, setReady] = useState(false);
-  // The map is still to be moved to show every pin. Until then its own area is not the list's.
+  // The map is still to be moved to show every pin.
   const toFit = useRef(true);
+  // Someone chose what the map shows. Until then the list has everything, also what does not
+  // fit on the map, whatever area the map reports.
+  const steered = useRef(false);
   const [fits, setFits] = useState(0);
   const settled = area === WORLD && !placesReading.busy && !listensReading.busy;
   useEffect(() => {
@@ -60,6 +69,7 @@ export function MapScreen() {
   }, [ready, settled, fits]);
   const showAll = () => {
     toFit.current = true;
+    steered.current = false;
     setChosen(null);
     setArea(WORLD);
     setFits((last) => last + 1);
@@ -67,28 +77,63 @@ export function MapScreen() {
 
   const moved = useCallback(
     (region: Region) => {
-      const box = toFit.current ? null : regionToBox(region);
+      const box = steered.current ? regionToBox(region) : null;
       if (box) setArea(box);
     },
     [setArea],
   );
+  const steer = () => {
+    steered.current = true;
+    toFit.current = false;
+  };
+  // Google's map does not report the new area when only its size changes.
+  const resized = () => {
+    if (Platform.OS !== 'android' || !steered.current) return;
+    setTimeout(async () => {
+      const edges = await map.current?.getMapBoundaries().catch(() => null);
+      if (!edges || !steered.current) return;
+      const { northEast, southWest } = edges;
+      moved({
+        latitude: (northEast.latitude + southWest.latitude) / 2,
+        longitude: southWest.longitude + ((northEast.longitude - southWest.longitude + 360) % 360) / 2,
+        latitudeDelta: northEast.latitude - southWest.latitude,
+        longitudeDelta: northEast.longitude - southWest.longitude,
+      });
+    }, RESIZE_MS);
+  };
 
   const choose = (pin: Pin) => {
     setChosen(pin);
+    setTapped(true);
     if (level === 'peek') setLevel('half');
   };
   const show = (pin: Pin) => {
     setChosen(pin);
+    setTapped(false);
     if (level === 'full') setLevel('half');
-    toFit.current = false;
+    steer();
+    AccessibilityInfo.announceForAccessibility(`${pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}, shown on the map`);
     map.current?.animateToRegion({ ...coordinate(pin.at), latitudeDelta: 0.2, longitudeDelta: 0.2 });
   };
 
+  // A Listen can be taken back after it was chosen: then a new answer does not have it.
+  const gone =
+    chosen?.kind === 'listen' &&
+    listensReading.known &&
+    inBox(chosen.at, area) &&
+    !listens.some(({ id }) => id === chosen.at.id);
+  const shown = gone ? null : chosen;
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <View style={styles.space} onLayout={({ nativeEvent }) => setRoom(nativeEvent.layout.height)}>
+      <View testID="room" style={styles.space} onLayout={({ nativeEvent }) => setRoom(nativeEvent.layout.height)}>
         {/* Above the sheet, not under it, so that a pin in view is never behind the list. */}
         <View
+          // Android would move the map to another parent, and so restart it, as this comes and goes.
+          collapsable={false}
+          testID="map space"
+          onTouchStart={steer}
+          onLayout={resized}
           accessibilityElementsHidden={level === 'full'}
           importantForAccessibility={level === 'full' ? 'no-hide-descendants' : 'auto'}
           style={[styles.map, { bottom: Math.min(heights[level], heights.half) }]}>
@@ -107,7 +152,8 @@ export function MapScreen() {
                   coordinate={coordinate(at)}
                   title={at.name}
                   description={placeLine(at)}
-                  pinColor={pins.brand}
+                  // Android keeps only a colour's hue, and Apple's pins ignore the opacity.
+                  pinColor={at.is_active ? pins.brand : pins.poster_sage}
                   opacity={at.is_active ? 1 : 0.5}
                   onPress={() => choose({ kind: 'place', at })}
                 />
@@ -133,7 +179,7 @@ export function MapScreen() {
           level={level}
           heights={heights}
           onLevel={setLevel}
-          onHeaderHeight={setHeader}
+          onHeaderHeight={headerHeight}
           header={
             <MapStatus data={data} canMove={drawn}>
               <Button label="Raise list" disabled={level === 'full'} onPress={() => step(1)} />
@@ -141,7 +187,7 @@ export function MapScreen() {
               {drawn ? <Button label="Show all" onPress={showAll} /> : null}
             </MapStatus>
           }>
-          <MapList key={chosen ? pinKey(chosen) : 'none'} data={data} chosen={chosen} onShow={drawn ? show : undefined} />
+          <MapList data={data} chosen={shown} tapped={tapped} onShow={drawn ? show : undefined} />
         </MapSheet>
       </View>
     </View>

@@ -43,7 +43,12 @@ function toMapListen({ id, lat, lon, detected_at, species, listener_handle }: Pu
  * again each time the screen comes to the front, so a Listen just posted shows up.
  */
 export function useMapData() {
-  const [area, setArea] = useState<BBox>(WORLD);
+  const [area, setBox] = useState<BBox>(WORLD);
+  // The same box again is not a new area to read.
+  const setArea = useCallback(
+    (next: BBox) => setBox((last) => (coversBox(last, next) && coversBox(next, last) ? last : next)),
+    [],
+  );
   // Goes up when everything must be read again. 0: not opened yet.
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((last) => last + 1), []);
@@ -100,8 +105,8 @@ export function useMapData() {
     placesReading,
     listens: (answer?.rows ?? []).filter((row) => inBox(row, area)).flatMap((row) => toMapListen(row) ?? []),
     listensReading,
-    /** There can be more Listens in the area than are shown. */
-    mayMissListens: known && mayMiss,
+    /** There can be more Listens in the area than are shown. It holds until the next answer. */
+    mayMissListens: mayMiss,
     area,
     everywhere: area === WORLD,
     setArea,

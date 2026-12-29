@@ -75,6 +75,8 @@ describe('regionToBox', () => {
   // Google's bounds: east (-178) minus west (176).
   test('across the antimeridian on Android', () => expect(region(-17, 179, 4, -354)).toEqual(box(-19, 176, -15, -178)));
   test('all the way out', () => expect(region(0, 20, 200, 400)).toEqual(WORLD));
+  // Google's two edges of the whole world are the same line.
+  test('all the way out on Android', () => expect(region(0, 0, 170, 0)).toMatchObject({ west: -180, east: 180 }));
   test('nothing usable', () => {
     expect(region(NaN, 0, 1, 1)).toBeNull();
     expect(region(0, 0, 0, 0)).toBeNull();
@@ -90,6 +92,12 @@ describe('regionAround', () => {
     const points = [{ lat: 29, lon: -103 }, { lat: 39, lon: -105 }];
     const area = regionToBox(regionAround(points)!)!;
     expect(points.every((point) => inBox(point, area))).toBe(true);
+  });
+  test('points on both sides of the antimeridian are framed the short way round', () => {
+    const points = [{ lat: -17, lon: 179 }, { lat: -17, lon: -179 }, { lat: -18, lon: 177 }];
+    const region = regionAround(points)!;
+    expect(region.longitudeDelta).toBeLessThan(10);
+    expect(points.every((point) => inBox(point, regionToBox(region)!))).toBe(true);
   });
   test('points all over the world do not ask for more than there is', () => {
     const region = regionAround([{ lat: -80, lon: -179 }, { lat: 80, lon: 179 }])!;

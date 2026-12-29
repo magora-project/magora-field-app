@@ -91,13 +91,24 @@ test('drafts and Listens still being heard never come back', async () => {
   expect(ids(await recentPublicListens(BIG_BEND, daysAgo(0.5)))).toEqual([shown]);
 });
 
-test('a node that is offline is listed, and one never heard is not', async () => {
+test('a node that is offline is listed, and one never plausibly heard is not', async () => {
   const admin = serviceClient();
   const silent = randomUUID();
   const cottonwood = '20000000-0000-4000-8000-000000000001';
   try {
     const made = await admin.from('nodes').insert({ id: silent, name: 'Silent post', location: 'SRID=4326;POINT(-103.25 29.25)' });
     if (made.error) throw made.error;
+    // Heard only a bird that does not belong there, so the range gate does not pass it.
+    const heard = await admin.from('detections').insert({
+      node_id: silent,
+      species_id: '40000000-0000-4000-8000-000000000006',
+      species_name: "Steller's Jay",
+      raw_label: "Cyanocitta stelleri_Steller's Jay",
+      confidence: 0.9,
+      detected_at: new Date().toISOString(),
+    }).select('range_status').single();
+    if (heard.error) throw heard.error;
+    expect(heard.data.range_status).not.toBe('plausible');
     const off = await admin.from('nodes').update({ is_active: false }).eq('id', cottonwood);
     if (off.error) throw off.error;
     const nodes = await nearbyNodes(BIG_BEND);
@@ -107,6 +118,7 @@ test('a node that is offline is listed, and one never heard is not', async () =>
     ]);
   } finally {
     await admin.from('nodes').update({ is_active: true }).eq('id', cottonwood);
+    await admin.from('detections').delete().eq('node_id', silent);
     await admin.from('nodes').delete().eq('id', silent);
   }
 });

@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router';
 import { type ReactNode, useEffect } from 'react';
 import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -26,9 +27,10 @@ export function MapStatus({ data, canMove, children }: { data: MapData; canMove:
 
   // VoiceOver ignores the live regions that announce these elsewhere.
   const said = [problem, summary, note].filter(Boolean).join('. ');
+  const inFront = useIsFocused();
   useEffect(() => {
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(said);
-  }, [said]);
+    if (Platform.OS === 'ios' && inFront) AccessibilityInfo.announceForAccessibility(said);
+  }, [said, inFront]);
 
   const text = [styles.text, { color: colors.text }];
   return (
