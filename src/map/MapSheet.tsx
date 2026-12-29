@@ -1,0 +1,96 @@
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Animated, PanResponder, StyleSheet, View } from 'react-native';
+
+import { useColors } from '../theme/useColors';
+
+export const LEVELS = ['peek', 'half', 'full'] as const;
+export type Level = (typeof LEVELS)[number];
+export type Heights = Record<Level, number>;
+
+// The least of the list worth opening the sheet for.
+const LIST_MIN = 120;
+const SETTLE_MS = 200;
+
+/** The three heights in a space `room` high: just the header, half the space, and all of it. */
+export function sheetHeights(room: number, header: number): Heights {
+  const peek = Math.min(header, room);
+  return { peek, half: Math.min(room, Math.max(room / 2, peek + LIST_MIN)), full: room };
+}
+
+/** The level a drag ends at: the nearest one to where the sheet was heading. */
+export function levelAt(height: number, heights: Heights): Level {
+  return LEVELS.reduce((best, level) => (Math.abs(heights[level] - height) < Math.abs(heights[best] - height) ? level : best));
+}
+
+type Props = {
+  level: Level;
+  heights: Heights;
+  onLevel: (level: Level) => void;
+  onHeaderHeight: (height: number) => void;
+  /** Always in sight. Dragging it moves the sheet, so it must also hold buttons that do. */
+  header: ReactNode;
+  children: ReactNode;
+};
+
+/** A panel over the bottom of the screen, at one of three heights. */
+export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, children }: Props) {
+  const colors = useColors();
+  const rest = heights[level];
+  const [height] = useState(() => new Animated.Value(rest));
+  const [still, setStill] = useState(false);
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setStill, () => {});
+  }, []);
+
+  const drag = useMemo(() => {
+    const settle = (to: number) =>
+      Animated.timing(height, { toValue: to, duration: still ? 0 : SETTLE_MS, useNativeDriver: false }).start();
+    return {
+      settle,
+      pan: PanResponder.create({
+        // Not from the first touch, which can be a tap on a button.
+        onMoveShouldSetPanResponder: (_event, { dx, dy }) => Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
+        onPanResponderMove: (_event, { dy }) => height.setValue(Math.min(heights.full, Math.max(heights.peek, rest - dy))),
+        onPanResponderRelease: (_event, { dy, vy }) => {
+          const next = levelAt(rest - dy - vy * SETTLE_MS, heights);
+          settle(heights[next]);
+          onLevel(next);
+        },
+        onPanResponderTerminate: () => settle(rest),
+      }),
+    };
+  }, [height, heights, onLevel, rest, still]);
+
+  useEffect(() => drag.settle(rest), [drag, rest]);
+
+  return (
+    <Animated.View style={[styles.sheet, { height, backgroundColor: colors.background, borderColor: colors.muted }]}>
+      <View
+        {...drag.pan.panHandlers}
+        onLayout={({ nativeEvent }) => onHeaderHeight(Math.ceil(nativeEvent.layout.height))}
+        style={styles.header}>
+        <View style={[styles.grip, { backgroundColor: colors.primary }]} />
+        {header}
+      </View>
+      {/* Not drawn at the lowest height, or a screen reader would reach rows no one can see. */}
+      {level === 'peek' ? null : <View style={styles.body}>{children}</View>}
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopWidth: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    overflow: 'hidden',
+  },
+  header: { paddingHorizontal: 24, paddingBottom: 12, gap: 8 },
+  grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: 8 },
+  body: { flex: 1 },
+});

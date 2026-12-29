@@ -153,3 +153,26 @@ test.each([
     else process.env.EXPO_PUBLIC_APP_ENV = saved;
   }
 });
+
+test('the Google Maps key goes to the Android build only, and the app learns just whether there is one', () => {
+  const load = () => {
+    let config: { android?: object; extra?: object } = {};
+    jest.isolateModules(() => {
+      config = jest.requireActual('../../app.config').default;
+    });
+    return config;
+  };
+  const saved = process.env.GOOGLE_MAPS_ANDROID_KEY;
+  try {
+    process.env.GOOGLE_MAPS_ANDROID_KEY = 'made-up';
+    const { android, ...rest } = load();
+    expect(android).toEqual({ config: { googleMaps: { apiKey: 'made-up' } } });
+    expect(rest.extra).toEqual({ androidMapKey: true });
+    expect(JSON.stringify(rest)).not.toContain('made-up');
+    delete process.env.GOOGLE_MAPS_ANDROID_KEY;
+    expect(load()).toMatchObject({ android: {}, extra: { androidMapKey: false } });
+  } finally {
+    if (saved === undefined) delete process.env.GOOGLE_MAPS_ANDROID_KEY;
+    else process.env.GOOGLE_MAPS_ANDROID_KEY = saved;
+  }
+});

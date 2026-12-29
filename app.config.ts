@@ -4,6 +4,9 @@ import type { ExpoConfig } from 'expo/config';
 // which Android refuses in a release build. iOS already allows it on a local network.
 const localBuild = process.env.EXPO_PUBLIC_APP_ENV === 'local';
 
+// Google's map on Android needs a key, set only where the app is built (docs/android-map-key.md).
+const androidMapKey = process.env.GOOGLE_MAPS_ANDROID_KEY;
+
 const config: ExpoConfig = {
   name: 'Magora',
   slug: 'magora-field-app',
@@ -17,6 +20,9 @@ const config: ExpoConfig = {
       UIBackgroundModes: ['audio'],
     },
   },
+  android: androidMapKey ? { config: { googleMaps: { apiKey: androidMapKey } } } : {},
+  // Whether there is a key, not the key: the app says so when there is none.
+  extra: { androidMapKey: Boolean(androidMapKey) },
   web: {
     bundler: 'metro',
     output: 'single',
