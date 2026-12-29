@@ -335,6 +335,21 @@ describe('starting', () => {
     expect(recorder.now.machine.state).toBe('recording');
   });
 
+  test('Android: start works at once after a cancelled one', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const gate = deferred();
+    mockNative.prepare = () => gate.promise;
+    // Stopping a recorder that never started reports a failure there.
+    mockNative.onStop = async () => mockNative.emit({ hasError: true, error: 'x' });
+    const recorder = await open();
+    await recorder.tap('start');
+    await recorder.tap('stop');
+    await recorder.tap('start');
+    await act(async () => gate.resolve());
+    await pass(0);
+    expect(recorder.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
+  });
+
   test('stop during the permission question means nothing is recorded', async () => {
     const gate = deferred();
     mockPermission = () => gate.promise.then(() => ({ granted: true, canAskAgain: true }));
@@ -504,6 +519,55 @@ describe('ended by the phone', () => {
     expect(recorder.now.machine).toMatchObject({ state: 'stopped', reason: 'max-length' });
     expect(recorder.now.uri).not.toBeNull();
     expect(mockCalls.at(-1)).toBe('mode off');
+  });
+
+  // Android stops on two threads without a lock: while its own stop is under way it
+  // still says it is recording, and a second stop fails and reports that first.
+  test.each([
+    ['the poll sees 5 min', 300 * SECOND],
+    ['stop is tapped just before', 299.95 * SECOND],
+  ])('a take ending at the limit is not stopped twice: %s', async (_name, ms) => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const finish = mockNative.finish.bind(mockNative);
+    mockNative.finish = () => void setTimeout(finish, 100);
+    mockNative.onStop = async () => mockNative.emit({ hasError: true, error: 'x' });
+    const recorder = await recording(ms);
+    await recorder.tap('stop');
+    await pass(3 * SECOND);
+    expect(recorder.now).toMatchObject({ machine: { state: 'stopped' }, problem: null });
+    expect(recorder.now.uri).not.toBeNull();
+  });
+
+  test('the take is still stopped if the native limit never fires', async () => {
+    mockNative.finish = () => {};
+    mockNative.onStop = async () => FakeRecorder.prototype.finish.call(mockNative);
+    const recorder = await recording(303 * SECOND);
+    expect(recorder.now.machine).toMatchObject({ state: 'stopped', reason: 'max-length' });
+    expect(recorder.now.uri).not.toBeNull();
+    expect(mockCalls).toContain('stop');
+  });
+
+  test('Android: a stop with no finished event is not trusted', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const recorder = await recording(20 * SECOND);
+    mockNative.onStop = async () => void mockFiles.set(mockNative.uri!, 1_000);
+    await recorder.tap('stop');
+    await pass(6 * SECOND);
+    expect(recorder.now).toMatchObject({ uri: null, problem: 'take-lost' });
+  });
+
+  test('a start queued behind a take that is then lost shows the loss instead of recording', async () => {
+    const recorder = await recording(20 * SECOND);
+    const gate = deferred();
+    mockNative.onStop = () => gate.promise.then(() => mockNative.emit({ hasError: true }));
+    await recorder.tap('stop');
+    await recorder.tap('start');
+    await act(async () => gate.resolve());
+    await pass(SECOND);
+    expect(recorder.now).toMatchObject({ machine: { state: 'stopped' }, uri: null, problem: 'take-lost' });
+    mockNative.onStop = async () => mockNative.finish();
+    await recorder.start();
+    expect(recorder.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
   });
 
   test('the 5 min limit works in the background with timers stalled (Android, screen locked)', async () => {

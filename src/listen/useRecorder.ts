@@ -22,8 +22,9 @@ const POLL_MS = 250;
 // A native limit can fire a moment before our own clock reaches it.
 const LIMIT_SLACK_MS = 1_000;
 const STOP_LIMIT_MS = 5_000;
-// The finished event normally comes with the stop, but iOS may send none after an interruption.
-const FINISHED_LIMIT_MS = 1_000;
+// The finished event comes with the stop. iOS may send none after an interruption.
+const FINISHED_LIMIT_MS = 5_000;
+const FINISHED_LIMIT_IOS_MS = 1_000;
 /** Shown as a level of 0; 0 dBFS, the loudest, is 1. */
 const QUIET_DB = -60;
 
@@ -63,7 +64,10 @@ export type Recorder = {
    * From here the file is the caller's to delete.
    */
   uri: string | null;
-  /** What went wrong with the last start or take. The next `start` clears it. */
+  /**
+   * What went wrong with the last start or take. The next `start` clears it. If the take
+   * before is lost while that start waits for it, this says so and nothing is recorded.
+   */
   problem: RecorderProblem | null;
   /** Resolves when recording has begun or failed. Never rejects. Ignored while a take is running. */
   start: () => Promise<void>;
@@ -81,6 +85,8 @@ type Take = {
   startedAt: number;
   poll?: ReturnType<typeof setInterval>;
   subscription?: { remove: () => void };
+  /** The first finished event. */
+  status?: RecordingStatus;
   finished: Promise<RecordingStatus>;
   onFinished: (status: RecordingStatus) => void;
 };
@@ -135,40 +141,51 @@ function finalLength({ recorder, startedAt }: Take): number {
   // 0 if the recorder already ended by itself. Ticks may have stalled long before
   // (Android stops JavaScript timers while the screen is locked), so use the clock.
   const ms = recorder.getStatus().durationMillis || performance.now() - startedAt;
-  return !recorder.isRecording && ms >= MAX_MS - LIMIT_SLACK_MS ? Math.max(ms, MAX_MS) : ms;
+  return Math.round(!recorder.isRecording && ms >= MAX_MS - LIMIT_SLACK_MS ? Math.max(ms, MAX_MS) : ms);
 }
 
-/** Stops the native recorder and returns the finished audio, or null if it cannot be trusted. */
-async function stopNative(take: Take): Promise<string | null> {
-  const stopped = await within(
-    STOP_LIMIT_MS,
-    // Async, because a released recorder throws instead of rejecting.
-    (async () => {
-      await take.recorder.stop();
-      return true;
-    })(),
-  );
-  const status = await within(FINISHED_LIMIT_MS, take.finished);
+/**
+ * Stops the native recorder and returns the finished audio, or null if it cannot be
+ * trusted. `length` is the take's, in ms.
+ */
+async function stopNative(take: Take, length = 0): Promise<string | null> {
+  const ios = Platform.OS === 'ios';
+  // At its limit the native recorder is stopping itself. A second stop at that moment
+  // fails on Android, and reports the good take as failed.
+  if (length >= MAX_MS - LIMIT_SLACK_MS) await within(2 * LIMIT_SLACK_MS, take.finished);
+  let stopped: boolean | undefined;
+  if (!take.status || take.status.hasError) {
+    stopped = await within(
+      STOP_LIMIT_MS,
+      // Async, because a released recorder throws instead of rejecting.
+      (async () => {
+        await take.recorder.stop();
+        return true;
+      })(),
+    );
+  }
+  const status = await within(ios ? FINISHED_LIMIT_IOS_MS : FINISHED_LIMIT_MS, take.finished);
   take.subscription?.remove();
   if (Platform.OS === 'web') take.uri = status?.url ?? null;
-  // Every good finish names its file. A failed stop, an error and an iOS media
-  // services reset do not, and leave a file that is not complete.
-  const good = status ? !status.hasError && !!status.url : !!stopped;
+  // A failed stop on Android, an error, and an iOS media services reset name no file:
+  // what they leave is not complete. iOS does not say if a normal finish went wrong.
+  const good = status ? !status.hasError && !!status.url : ios && !!stopped;
   return good && take.uri && hasAudio(take.uri) ? take.uri : null;
 }
 
 /** Gives the microphone and the sound back to the phone. */
 async function leaveRecordingMode(): Promise<void> {
   // iOS keeps the audio session active after a take, so other apps' sound would stay
-  // paused. This comes before the mode, which decides whether they are told. It also
-  // disables expo-audio's players: call setIsAudioActiveAsync(true) before playing any.
+  // paused. It also disables expo-audio's players: call setIsAudioActiveAsync(true)
+  // before playing any.
   if (Platform.OS === 'ios') await setIsAudioActiveAsync(false).catch(() => {});
   await setAudioModeAsync(IDLE_MODE).catch(() => {});
 }
 
 /**
  * Records one take at a time, and keeps going with the screen locked. The phone can
- * end a take too, such as for a call on iOS: it is then judged like any other.
+ * end a take too, such as for a call on iOS: it is then judged like any other. On
+ * Android expo-audio does not notice a call: the take goes on, probably silent meanwhile.
  *
  * Keep the component that calls this mounted during a take: unmounting discards it.
  */
@@ -208,13 +225,14 @@ export function useRecorder(): Recorder {
       current.current = null;
       clearInterval(take.poll);
       let keep = false;
+      const length = finalLength(take);
       if (event) {
-        send({ type: 'tick', ms: finalLength(take) });
+        send({ type: 'tick', ms: length });
         keep = send({ type: event }) === 'stopped';
         setLevel(0);
       }
       released.current = (async () => {
-        const audio = await stopNative(take);
+        const audio = await stopNative(take, event && length);
         if (keep && audio && mounted.current) {
           show({ uri: audio });
         } else {
@@ -281,6 +299,7 @@ export function useRecorder(): Recorder {
         if (!cancelled()) {
           take.subscription = take.recorder.addListener('recordingStatusUpdate', (status) => {
             if (!status.isFinished) return;
+            take.status ??= status;
             take.onFinished(status);
             // Ended without us: the limit, Android's Stop notification or an error.
             end(take, 'interrupt');
@@ -300,11 +319,9 @@ export function useRecorder(): Recorder {
       const wasCancelled = cancelled();
       if (prepared) {
         try {
+          take.subscription ??= take.recorder.addListener('recordingStatusUpdate', take.onFinished);
           // Web frees the microphone only when a started recorder stops.
-          if (Platform.OS === 'web' && !take.recorder.isRecording) {
-            take.subscription ??= take.recorder.addListener('recordingStatusUpdate', take.onFinished);
-            take.recorder.record();
-          }
+          if (Platform.OS === 'web' && !take.recorder.isRecording) take.recorder.record();
         } catch {
           // Nothing more can be done.
         }
@@ -325,7 +342,9 @@ export function useRecorder(): Recorder {
     const before = released.current;
     const beginning = (async () => {
       await before;
-      return take.phase === 'ended' ? null : begin(take);
+      if (take.phase === 'ended') return null;
+      // Set since the tap, so it is the take before that was lost.
+      return latest.current.problem ?? begin(take);
     })();
     released.current = beginning.then(() => {});
     const problem = await beginning;
