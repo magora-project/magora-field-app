@@ -31,7 +31,7 @@ test('map list on web', async ({ page }) => {
   for (const place of ['Cottonwood Wash', 'Mesa Trail post', 'Spruce Gulch post']) await expect(page.getByText(place)).toBeVisible();
   await expect(page.getByText('Canyon Towhee')).toBeVisible();
   await expect(page.getByText('@fieldtest').first()).toBeVisible();
-  expect([...new Set(reads)].sort()).toEqual(['nodes', 'public_mobile_detections']);
+  expect([...new Set(reads)].sort()).toEqual(['nodes', 'public_listen_sessions', 'public_mobile_detections']);
   expect(located).toBe(false);
 });
 

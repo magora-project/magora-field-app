@@ -1,12 +1,13 @@
 // What the map shows: docs/api-contract.md entry 7, and the public view in entry 5.
-// It needs no account, and never reads `mobile_detections`, which holds exact positions.
+// It needs no account, and reads only the public views of Listens: the tables behind them
+// hold exact positions.
 import { type BBox, inBox, type LatLon, parseNodeLocation } from '../lib/geo';
 import type { HeardSpecies } from '../lib/species';
 import { supabase } from '../lib/supabase';
 
 /** The API's own limit on one read (`max_rows`). It cuts a longer answer off without saying so. */
 const PAGE = 1_000;
-/** The most Listens one read returns. As many as this means there may be more. */
+/** The most Listens, or sessions, one read returns. As many as this means there may be more. */
 export const LISTEN_LIMIT = 50;
 // Expo's native `fetch` never times out.
 const READ_LIMIT_MS = 15_000;
@@ -29,6 +30,16 @@ export type PublicListen = LatLon & {
   /** Everything the worker heard: filter by MIN_CONFIDENCE and isHiddenSpecies before showing it. */
   species: HeardSpecies[] | null;
   listener_handle: string | null;
+};
+
+/** An outing posted from the portal: one or more recordings, at their average position, rounded as above. */
+export type PublicSession = LatLon & {
+  id: string;
+  started_at: string;
+  /** What all its recordings heard, unfiltered, each name once. */
+  species: HeardSpecies[] | null;
+  listener_handle: string | null;
+  capture_count: number;
 };
 
 /**
@@ -102,20 +113,32 @@ export async function nearbyNodes(bbox: BBox): Promise<Node[]> {
   return (await listedNodes()).filter((node) => inBox(node, bbox));
 }
 
+/** The rows of one public view in `bbox` since `sinceIso`, newest first by `time`, at most LISTEN_LIMIT. */
+function newestInBox<T>(view: string, columns: string, time: string, bbox: BBox, sinceIso: string, cancel?: AbortSignal) {
+  const { south, west, north, east } = bbox;
+  return read<T>(cancel, (signal) => {
+    const inTime = supabase.from(view).select(columns).gte(time, sinceIso).gte('lat', south).lte('lat', north);
+    const inArea = west > east ? inTime.or(`lon.gte.${west},lon.lte.${east}`) : inTime.gte('lon', west).lte('lon', east);
+    return inArea
+      .order(time, { ascending: false })
+      .limit(LISTEN_LIMIT)
+      .abortSignal(signal)
+      .retry(false)
+      .overrideTypes<T[], { merge: false }>();
+  });
+}
+
 /**
- * The newest posted Listens in `bbox` since `sinceIso`, newest first, at most LISTEN_LIMIT.
+ * The newest Listens posted one by one, as this app posts them, in `bbox` since `sinceIso`.
  * They are unfiltered, so that a caller can tell from the count that some may be missing.
  */
 export function recentPublicListens(bbox: BBox, sinceIso: string, cancel?: AbortSignal): Promise<PublicListen[]> {
-  const { south, west, north, east } = bbox;
-  return read<PublicListen>(cancel, (signal) => {
-    const inTime = supabase
-      .from('public_mobile_detections')
-      .select('id, detected_at, lat, lon, species, listener_handle')
-      .gte('detected_at', sinceIso)
-      .gte('lat', south)
-      .lte('lat', north);
-    const inArea = west > east ? inTime.or(`lon.gte.${west},lon.lte.${east}`) : inTime.gte('lon', west).lte('lon', east);
-    return inArea.order('detected_at', { ascending: false }).limit(LISTEN_LIMIT).abortSignal(signal).retry(false);
-  });
+  const columns = 'id, detected_at, lat, lon, species, listener_handle';
+  return newestInBox('public_mobile_detections', columns, 'detected_at', bbox, sinceIso, cancel);
+}
+
+/** The newest outings posted from the portal, in the same way. Their recordings are not in recentPublicListens. */
+export function recentPublicSessions(bbox: BBox, sinceIso: string, cancel?: AbortSignal): Promise<PublicSession[]> {
+  const columns = 'id, started_at, lat, lon, species, listener_handle, capture_count';
+  return newestInBox('public_listen_sessions', columns, 'started_at', bbox, sinceIso, cancel);
 }

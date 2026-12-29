@@ -5,7 +5,7 @@
 // the seeded local stack (contract entry 7 and the public view in entry 5).
 import { randomUUID } from 'crypto';
 
-import { nearbyNodes, recentPublicListens } from '../../src/data/map';
+import { nearbyNodes, recentPublicListens, recentPublicSessions } from '../../src/data/map';
 import { type BBox, WORLD } from '../../src/lib/geo';
 import { supabase } from '../../src/lib/supabase';
 import { resetListens, SEEDED_LISTEN_IDS, serviceClient, supabaseUrl } from './stack';
@@ -43,13 +43,40 @@ async function addListen(over: Record<string, unknown>): Promise<string> {
   return id;
 }
 
+/** Sessions the current test made. The seed has none. */
+const sessions: string[] = [];
+
+/** An outing as the portal posts it: a published session, whose recordings stay unpublished. */
+async function addSession(over: Record<string, unknown> = {}, captures: Record<string, unknown>[] = [{}]): Promise<string> {
+  const id = randomUUID();
+  const { error } = await serviceClient().from('listen_sessions').insert({
+    id,
+    user_id: OTHER_USER,
+    started_at: daysAgo(1),
+    lat: 29.2512345,
+    lon: -103.2498765,
+    published: true,
+    ...over,
+  });
+  if (error) throw error;
+  sessions.push(id);
+  for (const capture of captures) await addListen({ session_id: id, published: false, ...capture });
+  return id;
+}
+
 beforeAll(async () => {
   supabaseUrl();
   await resetListens();
   // Everything below must work without an account.
   expect((await supabase.auth.getSession()).data.session).toBeNull();
 });
-afterEach(() => resetListens());
+afterEach(async () => {
+  await resetListens();
+  if (sessions.length) {
+    const { error } = await serviceClient().from('listen_sessions').delete().in('id', sessions.splice(0));
+    if (error) throw error;
+  }
+});
 afterAll(() => supabase.auth.stopAutoRefresh());
 
 test('seeded nodes and listens are returned for the Big Bend bbox', async () => {
@@ -89,6 +116,47 @@ test('drafts and Listens still being heard never come back', async () => {
   await addListen({ status: 'pending' });
   const shown = await addListen({});
   expect(ids(await recentPublicListens(BIG_BEND, daysAgo(0.5)))).toEqual([shown]);
+});
+
+test('a session posted from the portal is returned for its box and time, and no other session is', async () => {
+  const posted = await addSession();
+  await addSession({ published: false });
+  await addSession({ lat: 39.6, lon: -105.6 });
+  await addSession({ started_at: daysAgo(31) });
+  await addSession({ lat: null, lon: null });
+  // Nothing has been heard in it yet.
+  await addSession({}, [{ status: 'pending' }]);
+  expect(ids(await recentPublicSessions(BIG_BEND, daysAgo(30)))).toEqual([posted]);
+});
+
+test('a session has its rounded position, and the voices of all its recordings', async () => {
+  const wren = { common_name: 'Cactus Wren', scientific_name: 'Campylorhynchus brunneicapillus', confidence: 0.8 };
+  const verdin = { common_name: 'Verdin', scientific_name: 'Auriparus flaviceps', confidence: 0.6 };
+  await addSession({}, [{ species: [wren] }, { species: [verdin, { ...wren, confidence: 0.5 }] }]);
+  const [session] = await recentPublicSessions(BIG_BEND, daysAgo(30));
+  expect(session).toEqual({
+    id: expect.any(String),
+    started_at: expect.any(String),
+    lat: 29.251,
+    lon: -103.25,
+    species: [wren, verdin],
+    listener_handle: null,
+    capture_count: 2,
+  });
+});
+
+test('sessions come newest first, on both sides of the antimeridian', async () => {
+  const older = await addSession({ lat: -17, lon: 179.5, started_at: daysAgo(3) });
+  const newer = await addSession({ lat: -17, lon: -179.5, started_at: daysAgo(2) });
+  await addSession({ lat: -17, lon: 0 });
+  const rows = await recentPublicSessions({ south: -20, west: 178, north: -15, east: -178 }, daysAgo(30));
+  expect(rows.map(({ id }) => id)).toEqual([newer, older]);
+});
+
+test('a recording posted in a session is not also a Listen of its own', async () => {
+  await addSession({}, [{}, {}]);
+  expect(ids(await recentPublicListens(BIG_BEND, daysAgo(30)))).toEqual(seeded(1, 2, 3, 4));
+  expect(await recentPublicSessions(BIG_BEND, daysAgo(30))).toHaveLength(1);
 });
 
 test('a node that is offline is listed, and one never plausibly heard is not', async () => {

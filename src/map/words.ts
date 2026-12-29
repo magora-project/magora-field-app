@@ -31,8 +31,8 @@ export function listenTitle({ voices }: MapListen): string {
   return others ? `${voices[0]} and ${count(others, 'other')}` : voices[0];
 }
 
-export const listenLine = ({ at, handle }: MapListen) =>
-  ['Listen', ago(at), handle ? `@${handle}` : null].filter(Boolean).join(' · ');
+export const listenLine = ({ at, spots, handle }: MapListen) =>
+  ['Listen', spots > 1 ? `${spots} spots` : null, ago(at), handle ? `@${handle}` : null].filter(Boolean).join(' · ');
 
 /** For a section with no rows. */
 export function emptyLine(what: 'places' | 'listens', data: MapData): string | null {
@@ -64,7 +64,7 @@ export function status(data: MapData, canMove: boolean): { summary: string; note
   return {
     summary: line.charAt(0).toUpperCase() + line.slice(1),
     note: data.mayMissListens
-      ? `Only the newest Listens are shown, and there may be more. ${canMove ? 'Zoom in to see them.' : ''}`.trim()
+      ? `There may be more Listens than are shown. ${canMove ? 'Zoom in to see them.' : ''}`.trim()
       : null,
     problem: missing
       ? `${missing.charAt(0).toUpperCase()}${missing.slice(1)} could not be loaded. ` +

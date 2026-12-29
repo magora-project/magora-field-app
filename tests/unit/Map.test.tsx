@@ -6,7 +6,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { Platform, StyleSheet } from 'react-native';
 import * as maps from 'react-native-maps';
 
-import { MapError, type Node, type PublicListen } from '../../src/data/map';
+import { MapError, type Node, type PublicListen, type PublicSession } from '../../src/data/map';
 import { type BBox, type Region, WORLD } from '../../src/lib/geo';
 import { levelAt, sheetHeights } from '../../src/map/MapSheet';
 import { MapScreen } from '../../src/map/MapScreen';
@@ -18,11 +18,13 @@ const { animateToRegion, getMapBoundaries } = maps as unknown as Record<'animate
 
 const mockNodes = jest.fn();
 const mockListens = jest.fn();
+const mockSessions = jest.fn();
 jest.mock('../../src/lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../src/data/map', () => ({
   ...jest.requireActual('../../src/data/map'),
   listedNodes: (...args: unknown[]) => mockNodes(...args),
   recentPublicListens: (...args: unknown[]) => mockListens(...args),
+  recentPublicSessions: (...args: unknown[]) => mockSessions(...args),
 }));
 
 let mockHasKey: boolean | null = null;
@@ -52,6 +54,17 @@ const listen = (id: string, lat: number, lon: number, species = [heard('Cactus W
   species,
   detected_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
   listener_handle: 'fieldtest',
+});
+
+const session = (id: string, lat: number, lon: number, over: Partial<PublicSession> = {}): PublicSession => ({
+  id,
+  lat,
+  lon,
+  species: [heard('Verdin')],
+  started_at: new Date(Date.now() - 86_400_000).toISOString(),
+  listener_handle: null,
+  capture_count: 1,
+  ...over,
 });
 
 const WASH = node('Cottonwood Wash', 29.248, -103.251);
@@ -96,6 +109,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   animateToRegion.mockReset();
   mockNodes.mockReset().mockResolvedValue([WASH, GULCH]);
+  mockSessions.mockReset().mockResolvedValue([]);
   mockListens.mockReset().mockResolvedValue([listen('a', 29.25, -103.25)]);
 });
 afterEach(() => {
@@ -234,7 +248,7 @@ describe('more Listens than one answer holds', () => {
   test('the map says so, and asks again for a smaller area, once it is at rest', async () => {
     mockListens.mockResolvedValue(many);
     await open();
-    expect(screen.getByText('Only the newest Listens are shown, and there may be more. Zoom in to see them.')).toBeTruthy();
+    expect(screen.getByText('There may be more Listens than are shown. Zoom in to see them.')).toBeTruthy();
     const reads = holdListens();
     for (const latitude of [29.1, 29.2, 29.3]) {
       await moveTo({ ...BIG_BEND, latitude });
@@ -246,7 +260,7 @@ describe('more Listens than one answer holds', () => {
     expect(reads[0].box.south).toBeCloseTo(28.8);
     await act(async () => reads[0].resolve([listen('one', 29.3, -103.25)]));
     expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
-    expect(screen.queryByText(/there may be more/)).toBeNull();
+    expect(screen.queryByText(/There may be more/)).toBeNull();
   });
 
   test('loading again changes neither the note nor the size of the map, which would load again', async () => {
@@ -260,7 +274,7 @@ describe('more Listens than one answer holds', () => {
     expect(bottom).toBe(380);
     const reads = holdListens();
     await moveTo({ ...BIG_BEND, latitudeDelta: 0.9 });
-    expect(screen.getByText(/there may be more/)).toBeTruthy();
+    expect(screen.getByText(/There may be more/)).toBeTruthy();
     await layout('sheet header', 180);
     expect(mapBottom()).toBe(bottom);
     await tick(400);
@@ -290,7 +304,53 @@ describe('more Listens than one answer holds', () => {
     mockListens.mockResolvedValue(Array.from({ length: 50 }, (_, i) => listen(`d${i}`, 29.25, -103.25, [heard('Dog')])));
     await open();
     expect(screen.queryByText(/There are no Listens/)).toBeNull();
-    expect(screen.getByText(/there may be more/)).toBeTruthy();
+    expect(screen.getByText(/There may be more/)).toBeTruthy();
+  });
+});
+
+describe('Listens posted from the portal', () => {
+  test('are shown with the rest, the newest first, by the same rules', async () => {
+    mockSessions.mockResolvedValue([
+      // The same id as a Listen: they come from different tables.
+      session('a', 29.26, -103.26, { capture_count: 3 }),
+      session('hidden', 29.26, -103.26, { species: [heard('Dog'), heard('House Finch', 0.2)] }),
+    ]);
+    await open();
+    expect(screen.getByText('2 places, 2 Listens')).toBeTruthy();
+    expect(screen.getByText('Listen · 3 spots · 1d ago')).toBeTruthy();
+    const titles = screen.getAllByText(/^(Verdin|Cactus Wren)$/).map((text) => text.props.children);
+    expect(titles).toEqual(['Verdin', 'Cactus Wren']);
+    expect(mockSessions.mock.calls[0].slice(0, 2)).toEqual(mockListens.mock.calls[0].slice(0, 2));
+  });
+
+  test('a full answer of them alone says that there may be more', async () => {
+    mockSessions.mockResolvedValue(Array.from({ length: 50 }, (_, i) => session(`s${i}`, 29.25, -103.25)));
+    await open();
+    expect(screen.getByText(/There may be more/)).toBeTruthy();
+    // Only the source that was cut off is read again for a smaller area.
+    await moveTo(BIG_BEND);
+    await tick(400);
+    expect([mockListens, mockSessions].map((read) => read.mock.calls.length)).toEqual([1, 2]);
+  });
+
+  test.each([
+    ['them', mockSessions, 'Cactus Wren'],
+    ['the others', mockListens, 'Verdin'],
+  ])('when %s fail to load, the rest is not given as everything', async (_name, failing, shown) => {
+    mockSessions.mockResolvedValue([session('s', 29.26, -103.26)]);
+    failing.mockReset().mockRejectedValue(new MapError('refused'));
+    await open();
+    expect(screen.getByText(shown)).toBeTruthy();
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Listens could not be loaded\..* may be old or incomplete\.$/);
+    expect(screen.getByText('2 places')).toBeTruthy();
+  });
+
+  test('nothing is called empty until both have answered', async () => {
+    mockListens.mockResolvedValue([]);
+    mockSessions.mockReturnValue(new Promise(() => {}));
+    await open();
+    expect(screen.queryByText(/There are no Listens/)).toBeNull();
+    expect(screen.getByText('2 places, looking for Listens…')).toBeTruthy();
   });
 });
 
@@ -314,6 +374,7 @@ describe('what it says while and when there is nothing', () => {
   test('offline, then back', async () => {
     mockNodes.mockRejectedValue(new MapError('unreachable'));
     mockListens.mockRejectedValue(new MapError('unreachable'));
+    mockSessions.mockRejectedValue(new MapError('unreachable'));
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Places and Listens could not be loaded. Check your connection, then try again.',
@@ -321,6 +382,7 @@ describe('what it says while and when there is nothing', () => {
     expect(screen.queryByText(/There are no/)).toBeNull();
     mockNodes.mockResolvedValue([WASH]);
     mockListens.mockResolvedValue([]);
+    mockSessions.mockResolvedValue([]);
     await press('Try again');
     await tick();
     expect(screen.queryByRole('alert')).toBeNull();
