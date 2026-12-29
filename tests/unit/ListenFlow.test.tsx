@@ -636,6 +636,17 @@ describe('location', () => {
       expect(mockData.sendListen).not.toHaveBeenCalled();
     });
 
+    test('a full take noticed hours late: its measured length does not hide that', async () => {
+      await open();
+      await recording();
+      jest.setSystemTime(Date.now() + 3_600_000);
+      // useRecorder falls back to the clock when the native recorder has already stopped.
+      await recorder({ machine: { state: 'stopped', elapsedMs: 3_600_000, reason: 'max-length' } });
+      await recorder({ uri: FILE });
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+    });
+
     test('a permission prompt answered much later does not place the take there', async () => {
       const answer = Promise.withResolvers<unknown>();
       mockAskLocation.mockReturnValue(answer.promise);

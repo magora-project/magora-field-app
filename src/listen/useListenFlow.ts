@@ -18,7 +18,7 @@ import { requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { supabase } from '../lib/supabase';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
-import type { Machine } from './recorderMachine';
+import { type Machine, MAX_MS } from './recorderMachine';
 import { settleWithin } from './settleWithin';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
@@ -212,8 +212,8 @@ export function useListenFlow() {
       ext: Platform.OS === 'web' ? 'webm' : 'm4a',
       ...began.current,
       // A take can end by itself with the phone locked, and the app be opened, or even
-      // notice, hours later. So not simply now.
-      endedAt: isInFront() ? Date.parse(began.current.detectedAt) + machine.elapsedMs : 0,
+      // notice, hours later. So not simply now, and `elapsedMs` can then be hours too.
+      endedAt: isInFront() ? Date.parse(began.current.detectedAt) + Math.min(machine.elapsedMs, MAX_MS) : 0,
       userId: session?.user.id,
     };
     advance();
