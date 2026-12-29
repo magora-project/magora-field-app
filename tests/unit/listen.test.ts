@@ -20,6 +20,7 @@ import {
 const mockGetSession = jest.fn();
 const mockInsert = jest.fn();
 const mockAnswer = jest.fn();
+const mockSignal = jest.fn();
 // A query: every step returns itself, and awaiting it gives mockAnswer's result.
 const mockQuery = () => {
   const query: Record<string, unknown> = {
@@ -27,9 +28,13 @@ const mockQuery = () => {
       mockInsert(row);
       return query;
     },
+    abortSignal: (signal: AbortSignal) => {
+      mockSignal(signal);
+      return query;
+    },
     then: (ok: (v: unknown) => void, fail: (e: unknown) => void) => mockAnswer().then(ok, fail),
   };
-  for (const step of ['select', 'update', 'delete', 'eq', 'abortSignal', 'retry', 'maybeSingle']) query[step] = () => query;
+  for (const step of ['select', 'update', 'delete', 'eq', 'retry', 'maybeSingle']) query[step] = () => query;
   return query;
 };
 jest.mock('../../src/lib/supabase', () => ({
@@ -171,6 +176,8 @@ describe('a request that never answers', () => {
     const done = expect(call()).rejects.toMatchObject({ code: 'no-answer' });
     await jest.advanceTimersByTimeAsync(30_000);
     await done;
+    // So that a write still waiting to go out cannot land after the failure.
+    expect(mockSignal.mock.calls[0][0].aborted).toBe(true);
   });
 
   test('gives no insight', async () => {
