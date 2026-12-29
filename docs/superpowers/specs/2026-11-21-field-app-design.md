@@ -121,7 +121,8 @@ proves which.
   - applies the schema (the pinned migrations, or the interim contract schema), then `supabase/seed.sql`,
     which holds synthetic places, nodes, Listens and one test user with a fixed one-time code;
   - serves the pinned `storage-upload` Edge Function locally with `supabase functions serve`, so the
-    upload step of §3 runs real portal code against local Storage;
+    upload step of §3 runs real portal code against local Storage. The copy that `supabase start` runs is
+    removed first, so that the readiness check cannot be answered by it;
   - starts `scripts/fakes/server.mjs`, which serves canned BirdNET completions and `/api/insight`
     replies matching §3.
   A failure prints the step that failed and leaves the session usable for non-database work.

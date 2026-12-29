@@ -39,6 +39,7 @@ set -uo pipefail
 
 PROJECT_ID="magora-field-app"
 DB_CONTAINER="supabase_db_${PROJECT_ID}"
+EDGE_CONTAINER="supabase_edge_runtime_${PROJECT_ID}"
 SUPABASE_URL="http://127.0.0.1:54321"
 PORTAL_ORIGIN="http://127.0.0.1:8787"
 BASELINE="20260625_baseline_prehistory.sql"
@@ -650,6 +651,12 @@ STATUS_ENV=""
 # ── 5. Background: functions serve and the fake ─────────────────────────────
 # By name, as the plan's interface says (the CLI serves every function under
 # supabase/functions/ either way; storage-upload is the only one there).
+# `supabase start` runs its own copy of storage-upload, which `functions serve`
+# replaces a moment after it starts. Remove it first: it could answer
+# functions_ready, and uploads then failed for about a second after STACK READY.
+# (Not left out with `-x edge-runtime`: `supabase start` also pulls the image,
+# under its longer limit.)
+run_step "remove supabase start's edge runtime" 30 docker rm -f "${EDGE_CONTAINER}"
 step "start functions serve"
 start_daemon functions supabase functions serve storage-upload || fail "start functions serve"
 wait_for "functions serve (storage-upload)" 150 bash "${SELF}" --fn functions_ready
