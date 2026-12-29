@@ -14,7 +14,7 @@ import { ago } from '../../src/map/words';
 
 const { MapScreen: WebScreen } = jest.requireActual<typeof import('../../src/map/MapScreen')>('../../src/map/MapScreen.web');
 // From __mocks__/react-native-maps.tsx.
-const { animateToRegion } = maps as unknown as { animateToRegion: jest.Mock };
+const { animateToRegion, getMapBoundaries } = maps as unknown as Record<'animateToRegion' | 'getMapBoundaries', jest.Mock>;
 
 const mockNodes = jest.fn();
 const mockListens = jest.fn();
@@ -133,6 +133,16 @@ describe('the map', () => {
     expect(animateToRegion).not.toHaveBeenCalled();
   });
 
+  test('a tap on it while the pins load still lets it show them all', async () => {
+    const reads = holdListens();
+    await open();
+    await fireEvent(screen.getByTestId('map space'), 'touchStart');
+    await act(async () => reads[0].resolve([]));
+    expect(animateToRegion).toHaveBeenCalledTimes(1);
+    await reported(BIG_BEND);
+    expect(screen.queryByText('Other places')).toBeNull();
+  });
+
   test('it never asks where the person is', async () => {
     await open();
     expect(Object.keys(screen.getByTestId('map').props)).not.toContain('showsUserLocation');
@@ -190,6 +200,9 @@ describe('the map', () => {
     await leaveAndReturn();
     expect(screen.queryByText('Chosen on the map')).toBeNull();
     expect(screen.queryByText('Cactus Wren')).toBeNull();
+    // Nor does it come back once its spot is out of view.
+    await moveTo({ ...BIG_BEND, latitude: 45 });
+    expect(screen.queryByText('Chosen on the map')).toBeNull();
   });
 
   test('only confident voices that are not hidden are shown, the surest first', async () => {
@@ -364,6 +377,18 @@ describe('the sheet', () => {
     expect(screen.getByRole('header', { name: 'Chosen on the map' })).toBeTruthy();
   });
 
+  test('its text scrolls when there is too much, and then only the grip drags the sheet', async () => {
+    await open();
+    await layout('room', 700);
+    const drags = (testID: string) => 'onMoveShouldSetResponder' in screen.getByTestId(testID).props;
+    const tall = (height: number) => act(() => screen.getByTestId('sheet status').props.onContentSizeChange(400, height));
+    await tall(180);
+    expect([drags('sheet header'), drags('sheet grip')]).toEqual([true, false]);
+    await tall(400);
+    expect([drags('sheet header'), drags('sheet grip')]).toEqual([false, true]);
+    expect(screen.getByTestId('sheet status').props.scrollEnabled).toBe(true);
+  });
+
   test('choosing a row on a full sheet uncovers the map', async () => {
     await open();
     await fireEvent.press(more());
@@ -411,6 +436,24 @@ describe('a build with no Google key', () => {
     await open();
     expect(screen.getByTestId('map')).toBeTruthy();
   });
+});
+
+test('on Android a change of size asks the map for its new area', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  mockHasKey = true;
+  getMapBoundaries.mockResolvedValue({
+    northEast: { latitude: 30, longitude: -102 },
+    southWest: { latitude: 28, longitude: -104 },
+  });
+  await open();
+  await layout('map space', 300);
+  await tick(200);
+  expect(getMapBoundaries).not.toHaveBeenCalled();
+  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await layout('map space', 500);
+  await tick(200);
+  mockHasKey = null;
+  expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
 });
 
 test('the web list shows the same, with nothing to press', async () => {

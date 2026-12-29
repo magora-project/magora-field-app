@@ -43,6 +43,7 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
   const [height] = useState(() => new Animated.Value(rest));
   const [content, setContent] = useState(0);
   const headerMost = heights.full * HEADER_MOST;
+  const scrolls = content > headerMost;
   const [still, setStill] = useState(false);
 
   useEffect(() => {
@@ -74,13 +75,16 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
     <Animated.View style={[styles.sheet, { height, backgroundColor: colors.background, borderColor: colors.muted }]}>
       <View
         testID="sheet header"
-        {...drag.pan.panHandlers}
+        // Not when the text scrolls: one drag cannot do both. The grip still moves the sheet.
+        {...(scrolls ? {} : drag.pan.panHandlers)}
         onLayout={({ nativeEvent }) => onHeaderHeight(Math.ceil(nativeEvent.layout.height))}
         style={styles.header}>
-        <View style={[styles.grip, { backgroundColor: colors.primary }]} />
+        <View testID="sheet grip" {...(scrolls ? drag.pan.panHandlers : {})} style={styles.hold}>
+          <View style={[styles.grip, { backgroundColor: colors.primary }]} />
+        </View>
         <ScrollView
-          // Only when it must: otherwise it would take the drag that moves the sheet.
-          scrollEnabled={content > headerMost}
+          testID="sheet status"
+          scrollEnabled={scrolls}
           onContentSizeChange={(_width, tall) => setContent(tall)}
           style={[styles.status, { maxHeight: headerMost }]}>
           {header}
@@ -103,8 +107,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     overflow: 'hidden',
   },
-  header: { paddingHorizontal: 24, paddingBottom: 12, gap: 8 },
+  header: { paddingHorizontal: 24, paddingBottom: 12 },
   status: { flexGrow: 0 },
-  grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginTop: 8 },
+  hold: { paddingTop: 12, paddingBottom: 16 },
+  grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2 },
   body: { flex: 1 },
 });

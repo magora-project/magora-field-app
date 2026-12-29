@@ -3,11 +3,12 @@ import { type PropsWithChildren, type Ref, useEffect, useImperativeHandle } from
 import { View } from 'react-native';
 
 export const animateToRegion = jest.fn();
+export const getMapBoundaries = jest.fn();
 
 type MapProps = PropsWithChildren<{ ref?: Ref<unknown>; onMapReady?: () => void }>;
 
 export default function MapView({ ref, onMapReady, children, ...props }: MapProps) {
-  useImperativeHandle(ref, () => ({ animateToRegion }));
+  useImperativeHandle(ref, () => ({ animateToRegion, getMapBoundaries }));
   useEffect(() => onMapReady?.(), [onMapReady]);
   return (
     <View testID="map" {...props}>

@@ -46,7 +46,7 @@ export function useMapData() {
   const [area, setBox] = useState<BBox>(WORLD);
   // The same box again is not a new area to read.
   const setArea = useCallback(
-    (next: BBox) => setBox((last) => (coversBox(last, next) && coversBox(next, last) ? last : next)),
+    (next: BBox) => setBox((last) => (next !== WORLD && coversBox(last, next) && coversBox(next, last) ? last : next)),
     [],
   );
   // Goes up when everything must be read again. 0: not opened yet.

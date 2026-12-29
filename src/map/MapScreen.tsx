@@ -63,6 +63,7 @@ export function MapScreen() {
     const region = regionAround([...places, ...listens]);
     if (!region) return;
     toFit.current = false;
+    steered.current = false;
     map.current?.animateToRegion(region);
     // `places` and `listens` do not change once settled.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,17 +79,20 @@ export function MapScreen() {
   const moved = useCallback(
     (region: Region) => {
       const box = steered.current ? regionToBox(region) : null;
-      if (box) setArea(box);
+      if (!box) return;
+      // Someone moved the map before it could show every pin: leave it with them.
+      toFit.current = false;
+      setArea(box);
     },
     [setArea],
   );
   const steer = () => {
     steered.current = true;
-    toFit.current = false;
   };
   // Google's map does not report the new area when only its size changes.
   const resized = () => {
-    if (Platform.OS !== 'android' || !steered.current) return;
+    // Asked before it is ready, Google's map crashes the app.
+    if (Platform.OS !== 'android' || !ready || !steered.current) return;
     setTimeout(async () => {
       const edges = await map.current?.getMapBoundaries().catch(() => null);
       if (!edges || !steered.current) return;
@@ -112,6 +116,7 @@ export function MapScreen() {
     setTapped(false);
     if (level === 'full') setLevel('half');
     steer();
+    toFit.current = false;
     AccessibilityInfo.announceForAccessibility(`${pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}, shown on the map`);
     map.current?.animateToRegion({ ...coordinate(pin.at), latitudeDelta: 0.2, longitudeDelta: 0.2 });
   };
@@ -122,7 +127,7 @@ export function MapScreen() {
     listensReading.known &&
     inBox(chosen.at, area) &&
     !listens.some(({ id }) => id === chosen.at.id);
-  const shown = gone ? null : chosen;
+  if (gone) setChosen(null);
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -187,7 +192,7 @@ export function MapScreen() {
               {drawn ? <Button label="Show all" onPress={showAll} /> : null}
             </MapStatus>
           }>
-          <MapList data={data} chosen={shown} tapped={tapped} onShow={drawn ? show : undefined} />
+          <MapList data={data} chosen={chosen} tapped={tapped} onShow={ready ? show : undefined} />
         </MapSheet>
       </View>
     </View>

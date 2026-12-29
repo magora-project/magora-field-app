@@ -44,7 +44,7 @@ type Props = { data: MapData; chosen?: Pin | null; tapped?: boolean; onShow?: (p
 /**
  * Everything on the map as a list: what is in view, then the places that are not, so that
  * every pin can be reached without touching the map. `chosen` is marked, and
- * comes first if it was `tapped` on the map. A chosen row stays put: a screen reader is on it.
+ * comes first if it was `tapped` on the map. A row chosen here is not moved up: a screen reader is on it.
  */
 export function MapList({ data, chosen, tapped, onShow }: Props) {
   const colors = useColors();
