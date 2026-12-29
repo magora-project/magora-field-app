@@ -17,7 +17,7 @@ import {
 import { requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { supabase } from '../lib/supabase';
-import { findSpot, type NoSpot, type Spot } from './findSpot';
+import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
 import type { Machine } from './recorderMachine';
 import { settleWithin } from './settleWithin';
 import { type RecorderProblem, useRecorder } from './useRecorder';
@@ -40,11 +40,18 @@ export type Step =
   | { at: 'hearing' }
   | { at: 'still-hearing' }
   | { at: 'not-heard' }
-  /** `insight` is null until it comes, and stays null if there is none. */
-  | { at: 'result'; voices: HeardSpecies[]; insight: string | null }
+  /**
+   * `insight` is null until it comes, and stays null if there is none. `accuracyM` is how
+   * far off the pin can be.
+   */
+  | { at: 'result'; voices: HeardSpecies[]; insight: string | null; accuracyM: number | null }
   | { at: 'posted' }
-  /** `unsure`: the server could not be asked whether an earlier send had worked. */
-  | { at: 'discarded'; unsure: boolean };
+  /**
+   * - `never-sent`: it was only here.
+   * - `deleted`: the Listen was deleted from the account.
+   * - `maybe-sent`: a send failed, so its audio may have arrived, and the app cannot delete that.
+   */
+  | { at: 'discarded'; left: 'never-sent' | 'deleted' | 'maybe-sent' };
 
 /**
  * Why a post or a discard did not go through.
@@ -56,7 +63,9 @@ export type ActionProblem = 'signed-out' | 'wrong-account' | 'maybe-posted' | 'n
 type Later = Exclude<Step, { at: 'ready' | 'starting' | 'recording' | 'saving' }>;
 
 type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> & {
-  /** Set once, from the first session after the take ended, so the take never changes account. */
+  /** When it ended, or when the person last said they were still there, in ms. 0 if they may not have been. */
+  endedAt: number;
+  /** The account signed in when the take ended, or else the first one after. Set once: a take never changes account. */
   userId?: string;
   spot?: Spot;
   /** A send has begun, so there may be a row on the server. */
@@ -135,7 +144,7 @@ export function useListenFlow() {
       }
       if (heard.status !== 'complete') return show(take, { at: 'not-heard' });
       const voices = voicesIn(heard.species);
-      show(take, { at: 'result', voices, insight: null });
+      show(take, { at: 'result', voices, insight: null, accuracyM: take.spot?.accuracyM ?? null });
       if (!voices.length || current.current !== take) return;
       const insight = await fetchInsight(take.id);
       if (current.current === take) setLater((step) => (step?.at === 'result' ? { ...step, insight } : step));
@@ -151,7 +160,7 @@ export function useListenFlow() {
     try {
       if (!take.spot) {
         show(take, { at: 'locating' });
-        const spot = await findSpot();
+        const spot = await findSpot(take.endedAt);
         if (typeof spot === 'string') return show(take, { at: 'needs-location', why: spot });
         take.spot = spot;
       }
@@ -163,9 +172,9 @@ export function useListenFlow() {
         if (!account) return show(take, { at: 'needs-sign-in', wrongAccount: false });
         take.userId ??= account;
         if (take.userId !== account) return show(take, { at: 'needs-sign-in', wrongAccount: true });
-        const { id, uri: file, ext, detectedAt, deviceInfo, userId, spot } = take;
+        const { id, uri: file, ext, detectedAt, deviceInfo, userId, spot } = { ...take, userId: account, spot: take.spot };
         take.tried = true;
-        await sendListen({ id, userId, uri: file, ext, ...spot, detectedAt, deviceInfo });
+        await sendListen({ id, userId, uri: file, ext, lat: spot.lat, lon: spot.lon, detectedAt, deviceInfo });
       } catch (error) {
         const code = codeOf(error);
         if (code === 'signed-out' || code === 'wrong-account') {
@@ -197,9 +206,17 @@ export function useListenFlow() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the recorder's news, once per take
     setSettled(machine);
     if (!uri || !began.current) return;
-    current.current = { id: newListenId(), uri, ext: Platform.OS === 'web' ? 'webm' : 'm4a', ...began.current };
+    current.current = {
+      id: newListenId(),
+      uri,
+      ext: Platform.OS === 'web' ? 'webm' : 'm4a',
+      ...began.current,
+      // A take can end by itself with the phone locked, and the app be opened hours later.
+      endedAt: isInFront() ? Date.now() : 0,
+      userId: session?.user.id,
+    };
     advance();
-  }, [ended, uri, problem, machine, advance]);
+  }, [ended, uri, problem, machine, session, advance]);
 
   // Goes on after sign-in. Only news of a session counts, so a refused one cannot loop.
   const waitingFor = useRef<Later | null>(null);
@@ -236,6 +253,12 @@ export function useListenFlow() {
     recorder.stop();
   };
 
+  /** The person says they are where they recorded, so the position now is the take's. */
+  const stillHere = () => {
+    if (current.current) current.current.endedAt = Date.now();
+    advance();
+  };
+
   /** Back to Ready. The finished take, if it was sent, stays in the account as it is. */
   const leave = () => {
     current.current = null;
@@ -264,7 +287,12 @@ export function useListenFlow() {
       } catch (error) {
         const code = codeOf(error);
         if (code === 'signed-out') return setActionProblem(code);
-        if (code === 'not-found') return setActionProblem('wrong-account');
+        if (code === 'not-found') {
+          // Its own account cannot see it either: an earlier discard did work.
+          const account = await accountNow().catch(() => undefined);
+          if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
+          return setActionProblem('wrong-account');
+        }
         setMaybePublic(true);
         setActionProblem('maybe-posted');
       }
@@ -272,23 +300,23 @@ export function useListenFlow() {
 
   const discard = () =>
     act('discarding', async (take) => {
-      const done = (unsure = false) => {
-        show(take, { at: 'discarded', unsure });
+      const done = (left: Extract<Step, { at: 'discarded' }>['left']) => {
+        show(take, { at: 'discarded', left });
         current.current = null;
         if (!take.sent) deleteAudio(take.uri);
       };
-      if (!take.tried) return done();
+      if (!take.tried) return done('never-sent');
       try {
         await discardListen(take.id);
-        done();
+        done('deleted');
       } catch (error) {
         const code = codeOf(error);
-        // Nothing by that id: an earlier discard worked, or the send never did. Unless
-        // this is another account, which cannot see the row.
-        const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
-        if (code === 'not-found' && account === take.userId) return done();
         // An unsent take must not be stuck here because the server cannot be asked.
-        if (!take.sent) return done(true);
+        if (!take.sent) return done('maybe-sent');
+        // Nothing by that id: an earlier discard worked. Unless this is another account,
+        // which cannot see the row.
+        const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
+        if (code === 'not-found' && account === take.userId) return done('deleted');
         if (code === 'signed-out') setActionProblem(code);
         else setActionProblem(code === 'not-found' && account ? 'wrong-account' : 'not-discarded');
       }
@@ -313,5 +341,5 @@ export function useListenFlow() {
   else if (ended && !problem) step = { at: 'saving' };
   else step = { at: 'ready', problem: problem ?? (machine.state === 'discarded' ? 'too-short' : null) };
 
-  return { step, acting, actionProblem, maybePublic, start, cancelStart, stop: recorder.stop, retry: advance, signIn, post, discard, leave };
+  return { step, acting, actionProblem, maybePublic, start, cancelStart, stop: recorder.stop, retry: advance, stillHere, signIn, post, discard, leave };
 }

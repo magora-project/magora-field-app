@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -17,7 +17,14 @@ import { useColors } from '../theme/useColors';
 import { MIN_MS } from './recorderMachine';
 import { type ActionProblem, type Step, useListenFlow } from './useListenFlow';
 
-type Action = { label: string; onPress: () => void | Promise<void>; disabled?: boolean };
+/** `id`: tells actions apart within a step, for one whose label changes. */
+type Action = { id?: string; label: string; onPress: () => void | Promise<void>; disabled?: boolean };
+
+// A second tap, or a tap meant for the screen before, must not reach what replaced it:
+// that could post or discard a take.
+const SECOND_TAP_MS = 500;
+// Rounding alone moves a pin by less than this.
+const BLOCK_M = 200;
 
 /** What a step says and offers. The first action is the main one. */
 type Face = { title: string; lines?: string[]; problem?: string; waiting?: boolean; body?: ReactNode; actions?: Action[] };
@@ -63,6 +70,10 @@ function clock(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function distance(metres: number): string {
+  return metres < 1_000 ? `${Math.round(metres / 100) * 100} m` : `${Math.round(metres / 1_000)} km`;
+}
+
 function Meter({ elapsedMs, level }: { elapsedMs: number; level: number }) {
   const colors = useColors();
   return (
@@ -97,7 +108,7 @@ function faceOf(flow: Flow): Face {
   const openSettings: Action = { label: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) };
   const signIn: Action = { label: 'Sign in', onPress: flow.signIn };
   const listenAgain: Action = { label: 'Listen again', onPress: flow.leave };
-  const discard: Action = { label: flow.acting === 'discarding' ? 'Discarding…' : 'Discard', onPress: flow.discard };
+  const discard: Action = { id: 'discard', label: flow.acting === 'discarding' ? 'Discarding…' : 'Discard', onPress: flow.discard };
   const askSignIn = flow.actionProblem === 'signed-out' || flow.actionProblem === 'wrong-account' ? [signIn] : [];
 
   switch (step.at) {
@@ -141,11 +152,20 @@ function faceOf(flow: Flow): Face {
     case 'needs-location': {
       const lines = ["Magora needs this spot's location to hear who's here."];
       // The position is read now, not when the take was made.
+      if (step.why === 'moved-on') {
+        return {
+          title: 'Are you still where you recorded this?',
+          lines: [
+            "The take is placed where you are now, and that is how Magora works out who's here. If you have moved on, discard it.",
+          ],
+          actions: [{ label: 'Yes, I am still here', onPress: flow.stillHere }, discard],
+        };
+      }
       const stay = 'Do it before you move on: the take is placed where you are then.';
       if (step.why === 'not-found') {
         return {
           title: 'Where is this?',
-          lines: [...lines, `Check that location is turned on. ${stay}`],
+          lines: [...lines, `Check that location is turned on, and precise. ${stay}`],
           problem: 'Your location could not be found.',
           actions: [{ label: 'Try again', onPress: flow.retry }, discard],
         };
@@ -222,11 +242,14 @@ function faceOf(flow: Flow): Face {
         body,
         lines: [
           'Post to the map? Your pin is rounded to about a block.',
-          'Who was heard, when, and your handle if you have one are public too. The recording is not.',
+          ...((step.accuracyM ?? 0) > BLOCK_M
+            ? [`This phone gave only a rough location, so the pin can be off by about ${distance(step.accuracyM!)}.`]
+            : []),
+          'Also public: every sound Magora picked out, even ones not listed here, the time, any note about them, and your handle if you have one. The recording is not.',
         ],
         problem,
         actions: [
-          { label: flow.acting === 'posting' ? 'Posting…' : 'Post to the map', onPress: flow.post },
+          { id: 'post', label: flow.acting === 'posting' ? 'Posting…' : 'Post to the map', onPress: flow.post },
           ...askSignIn,
           flow.maybePublic ? listenAgain : { label: 'Keep it private', onPress: flow.leave },
           discard,
@@ -243,9 +266,12 @@ function faceOf(flow: Flow): Face {
       return {
         title: 'Discarded',
         lines: [
-          step.unsure
-            ? 'The recording is deleted here. We could not reach the server, so a private copy may still be in your account.'
-            : 'Nothing was kept.',
+          {
+            'never-sent': 'The recording is deleted.',
+            deleted: 'This Listen is deleted from your account.',
+            'maybe-sent':
+              'The recording is deleted here. Part of the send may have worked, so a private copy of the recording may still be on the server.',
+          }[step.left],
         ],
         actions: [listenAgain],
       };
@@ -261,6 +287,13 @@ export function ListenFlow() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { title, lines = [], problem, waiting, body, actions = [] } = faceOf(flow);
+
+  const { at } = flow.step;
+  const [ready, setReady] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(at), SECOND_TAP_MS);
+    return () => clearTimeout(timer);
+  }, [at]);
 
   // VoiceOver ignores the live region that announces these elsewhere.
   const said = [title, problem, ...lines].filter(Boolean).join('. ');
@@ -298,13 +331,14 @@ export function ListenFlow() {
         ))}
       </View>
       <View style={styles.actions}>
-        {actions.map(({ label, onPress, disabled }, i) => {
+        {actions.map(({ id, label, onPress, disabled }, i) => {
           const off = disabled || flow.acting !== null;
           return (
             <Pressable
-              key={i}
+              // Never by position: focus would carry over from another step's button.
+              key={`${at} ${id ?? label}`}
               accessibilityRole="button"
-              disabled={off}
+              disabled={off || ready !== at}
               onPress={() => void onPress()}
               style={[
                 styles.button,

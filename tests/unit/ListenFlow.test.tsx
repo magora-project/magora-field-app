@@ -95,7 +95,7 @@ const signedInAs = (session: unknown): Auth => ({ data: { session }, error: null
 const WREN: Heard = { common_name: 'Cactus Wren', scientific_name: 'Campylorhynchus brunneicapillus', confidence: 0.82 };
 const VERDIN: Heard = { common_name: 'Verdin', scientific_name: 'Auriparus flaviceps', confidence: 0.5 };
 const FILE = 'file:///cache/take-1.m4a';
-const SPOT = { coords: { latitude: 29.2512345, longitude: -103.2498765 } };
+const SPOT = { coords: { latitude: 29.2512345, longitude: -103.2498765, accuracy: 30 } };
 const NEEDS_LOCATION = "Magora needs this spot's location to hear who's here.";
 const CONSENT = 'Post to the map? Your pin is rounded to about a block.';
 const STILL = "Still listening — we'll keep checking";
@@ -112,12 +112,15 @@ const routes = {
   'sign-in': SignIn,
 };
 
-const flush = () => act(async () => {});
-const recorder = (change: Partial<View>) =>
-  act(async () => {
+// Past the moment in which a new screen's buttons ignore a second tap.
+const flush = () => act(() => jest.advanceTimersByTimeAsync(600));
+const recorder = async (change: Partial<View>) => {
+  await act(async () => {
     mockView = { ...mockView, ...change };
     mockSetView(mockView);
   });
+  await flush();
+};
 const recording = (elapsedMs = 0) => recorder({ machine: { state: 'recording', elapsedMs }, uri: null, problem: null });
 /** A 20 s take ends, and its audio arrives a moment later, as useRecorder does it. */
 async function record(uri = FILE) {
@@ -132,20 +135,24 @@ const open = async () => {
 };
 const button = (name: string) => screen.getByRole('button', { name });
 const press = async (name: string) => {
+  await flush();
   await fireEvent.press(button(name));
   await flush();
 };
 const title = (name: string | RegExp) => screen.getByRole('header', { name });
 const spinner = () => screen.queryByRole('progressbar');
 const pending = () => new Promise<never>(() => {});
-const signInAs = (session: unknown) =>
-  act(async () => {
-    mockAuthState = signedInAs(session);
-    mockListeners.forEach((listener) => listener('SIGNED_IN', session));
-  });
+const newSession = (session: unknown) => {
+  mockAuthState = signedInAs(session);
+  mockListeners.forEach((listener) => listener('SIGNED_IN', session));
+};
+const signInAs = async (session: unknown) => {
+  await act(async () => newSession(session));
+  await flush();
+};
 async function signInThroughTheScreen(session: unknown) {
   mockVerify.mockImplementation(async () => {
-    await signInAs(session);
+    newSession(session);
     return { data: { session }, error: null };
   });
   await fireEvent.changeText(screen.getByLabelText('Email'), 'a@example.invalid');
@@ -274,6 +281,7 @@ describe('sending', () => {
     const send = Promise.withResolvers<void>();
     mockData.sendListen.mockReturnValue(send.promise);
     await open();
+    const start = new Date().toISOString();
     await recording();
     // The take's time is its start, not when it was sent.
     jest.setSystemTime(new Date('2026-12-29T14:03:00.000Z'));
@@ -289,7 +297,7 @@ describe('sending', () => {
           ext: 'm4a',
           lat: 29.2512345,
           lon: -103.2498765,
-          detectedAt: '2026-12-29T14:00:00.000Z',
+          detectedAt: start,
           deviceInfo: { tz_offset: new Date().getTimezoneOffset() },
         },
       ],
@@ -345,7 +353,8 @@ describe('sending', () => {
     expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
     expect(mockDeleted).toEqual([FILE]);
     expect(title('Discarded')).toBeTruthy();
-    expect(screen.queryByText(/may still be in your account/)).toBeNull();
+    // The upload may have worked, and nobody but the server can delete that.
+    expect(screen.getByText(/recording may still be on the server/)).toBeTruthy();
   });
 
   test('offline, a failed send can still be discarded, and it says what is not known', async () => {
@@ -355,7 +364,7 @@ describe('sending', () => {
     await record();
     await press('Discard');
     expect(mockDeleted).toEqual([FILE]);
-    expect(screen.getByText(/may still be in your account/)).toBeTruthy();
+    expect(screen.getByText(/recording may still be on the server/)).toBeTruthy();
     await press('Listen again');
     expect(button('Start listening')).toBeEnabled();
   });
@@ -384,7 +393,7 @@ describe('signing in', () => {
     expect(screen.getByLabelText('Email')).toBeTruthy();
     await signInThroughTheScreen(ME);
     expect(mockData.sendListen.mock.calls).toEqual([
-      [expect.objectContaining({ id: 'listen-1', uri: FILE, userId: 'me', detectedAt: '2026-12-29T14:00:00.000Z' })],
+      [expect.objectContaining({ id: 'listen-1', uri: FILE, userId: 'me', detectedAt: expect.stringMatching(/^2026-12-29T14:00:0/) })],
     ]);
     expect(title('1 voice at this spot')).toBeTruthy();
   });
@@ -420,9 +429,21 @@ describe('signing in', () => {
     await open();
     await record();
     expect(spinner()).toBeTruthy();
-    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    await act(() => jest.advanceTimersByTimeAsync(61_000));
     expect(spinner()).toBeNull();
+    await flush();
     expect(button('Try again')).toBeEnabled();
+  });
+
+  test('a take waiting for its location stays with the account that recorded it', async () => {
+    mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+    await open();
+    await record();
+    await signInAs(sessionOf('someone-else'));
+    mockAskLocation.mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
+    await press('Allow location');
+    expect(screen.getByRole('alert')).toHaveTextContent(/another account/);
+    expect(mockData.sendListen).not.toHaveBeenCalled();
   });
 
   test('a take never moves to another account', async () => {
@@ -494,12 +515,14 @@ describe('location', () => {
   test.each([
     ['never arrives', pending],
     ['fails', async () => Promise.reject(new Error('unavailable'))],
-    ['is not a place', async () => ({ coords: { latitude: NaN, longitude: 0 } })],
+    ['is not a place', async () => ({ coords: { latitude: NaN, longitude: 0, accuracy: 30 } })],
+    ['is a guess kilometres wide', async () => ({ coords: { ...SPOT.coords, accuracy: 25_000 } })],
+    ['is an old one', async () => ({ ...SPOT, timestamp: Date.now() - 3_600_000 })],
   ])('a location that %s is never sent, and can be tried again', async (_case, position) => {
     mockPosition.mockImplementation(position);
     await open();
     await record();
-    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    await act(() => jest.advanceTimersByTimeAsync(61_000));
     expect(spinner()).toBeNull();
     expect(mockData.sendListen).not.toHaveBeenCalled();
     mockPosition.mockImplementation(async () => SPOT);
@@ -525,21 +548,82 @@ describe('location', () => {
     expect(mockPosition).toHaveBeenCalledWith(expect.objectContaining({ maximumAge: 0 }));
   });
 
-  test('a take that ends with the app in the background waits to ask', async () => {
+  describe('a take that may be from somewhere else', () => {
     const state = Object.getOwnPropertyDescriptor(AppState, 'currentState')!;
-    const listen = jest.spyOn(AppState, 'addEventListener');
-    try {
-      await open();
-      Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
-      await record();
-      expect(mockAskLocation).not.toHaveBeenCalled();
-      const changed = listen.mock.calls.filter(([event]) => event === 'change').at(-1)![1] as (next: string) => void;
-      await act(async () => changed('active'));
-      expect(mockAskLocation).toHaveBeenCalledTimes(1);
-      expect(mockData.sendListen).toHaveBeenCalledTimes(1);
-    } finally {
+    const appIs = (value: string) =>
+      Object.defineProperty(AppState, 'currentState', { value, configurable: true, writable: true });
+    afterEach(() => {
       Object.defineProperty(AppState, 'currentState', state);
-    }
+    });
+
+    test('ended with the phone locked: it asks before using the position', async () => {
+      await open();
+      appIs('background');
+      await record();
+      appIs('active');
+      await flush();
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      expect(mockAskLocation).not.toHaveBeenCalled();
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+      await press('Yes, I am still here');
+      expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    });
+
+    test('allowed long after the take: it asks, and the answer can be to discard', async () => {
+      mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+      await open();
+      await record();
+      mockAskLocation.mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
+      await act(() => jest.advanceTimersByTimeAsync(3_600_000));
+      await press('Allow location');
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      await press('Discard');
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+      expect(mockDeleted).toEqual([FILE]);
+    });
+
+    test('a permission prompt answered much later does not place the take there', async () => {
+      const answer = Promise.withResolvers<unknown>();
+      mockAskLocation.mockReturnValue(answer.promise);
+      await open();
+      await record();
+      await act(() => jest.advanceTimersByTimeAsync(3_600_000));
+      await act(async () => answer.resolve({ status: 'granted', granted: true, canAskAgain: true }));
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+    });
+  });
+
+  test('a browser prompt that is ignored ends in a retry', async () => {
+    Platform.OS = 'web';
+    mockAskLocation.mockImplementation(pending);
+    await open();
+    await record('blob:take');
+    await act(() => jest.advanceTimersByTimeAsync(61_000));
+    await flush();
+    expect(spinner()).toBeNull();
+    expect(button('Try again')).toBeEnabled();
+  });
+
+  test('a rough position is sent, and the consent says how rough', async () => {
+    mockPosition.mockResolvedValue({ coords: { ...SPOT.coords, accuracy: 2_000 } });
+    await open();
+    await record();
+    expect(screen.getByText(/pin can be off by about 2 km/)).toBeTruthy();
+  });
+
+  test('a second tap on Allow location does not discard the take', async () => {
+    mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+    await open();
+    await record();
+    mockAskLocation.mockImplementation(pending);
+    const held = button('Allow location');
+    await fireEvent.press(held);
+    expect(button('Discard')).toBeDisabled();
+    await fireEvent.press(button('Discard'));
+    expect(mockDeleted).toEqual([]);
+    await flush();
+    expect(button('Discard')).toBeEnabled();
   });
 
   test('the phone asks for location only while the app is in use', () => {
@@ -569,6 +653,19 @@ describe('the result', () => {
     expect(title(STILL)).toBeTruthy();
     await act(() => jest.advanceTimersByTimeAsync(30_000));
     expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('a button held as the result arrives does not become the post', async () => {
+    mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' });
+    await open();
+    await record();
+    await act(() => jest.advanceTimersByTimeAsync(29_000));
+    const held = button('Listen again');
+    await act(() => jest.advanceTimersByTimeAsync(800));
+    expect(button('Post to the map')).toBeDisabled();
+    expect(button('Post to the map')).not.toBe(held);
+    await fireEvent.press(button('Post to the map'));
+    expect(mockData.publishListen).not.toHaveBeenCalled();
   });
 
   test('the way back from a timeout stops the checking', async () => {
@@ -640,7 +737,7 @@ describe('posting', () => {
     await open();
     await record();
     expect(screen.getByText(CONSENT)).toBeTruthy();
-    expect(screen.getByText(/when.*handle.*public too.*recording is not/)).toBeTruthy();
+    expect(screen.getByText(/^Also public:.*even ones not listed here.*time.*note.*handle.*recording is not/)).toBeTruthy();
     expect(mockData.publishListen).not.toHaveBeenCalled();
     await press('Post to the map');
     expect(mockData.publishListen.mock.calls).toEqual([['listen-1']]);
@@ -695,6 +792,16 @@ describe('posting', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/could not be discarded/);
     expect(title('1 voice at this spot')).toBeTruthy();
     await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('posting a Listen that an unanswered discard did delete says it is discarded', async () => {
+    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockData.publishListen.mockRejectedValue(new ListenError('not-found', 'gone'));
+    await open();
+    await record();
+    await press('Discard');
+    await press('Post to the map');
     expect(title('Discarded')).toBeTruthy();
   });
 
