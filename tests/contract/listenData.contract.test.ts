@@ -210,6 +210,14 @@ describe('sending', () => {
     URL.revokeObjectURL(empty);
   });
 
+  test('a recording that is gone is not uploaded', async () => {
+    const gone = URL.createObjectURL(new Blob([TEST_AUDIO as BlobPart]));
+    URL.revokeObjectURL(gone);
+    const t = take({ uri: gone });
+    await expect(sendListen(t)).rejects.toMatchObject({ code: 'no-audio' });
+    expect(await rows(t.id)).toEqual([]);
+  });
+
   test('sendListen retried after success makes one row', async () => {
     const t = take();
     await sendListen(t);

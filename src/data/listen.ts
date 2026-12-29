@@ -92,7 +92,11 @@ async function audioForm(filename: string, uri: string, ext: AudioExt): Promise<
   const form = new FormData();
   let size: number;
   if (Platform.OS === 'web') {
-    const recorded = await (await fetch(uri)).blob();
+    // A `blob:` URL that is no longer there rejects.
+    const recorded = await fetch(uri).then(
+      (res) => (res.ok ? res.blob() : new Blob()),
+      () => new Blob(),
+    );
     size = recorded.size;
     form.append('file', new Blob([recorded], { type: MIME[ext] }), filename);
   } else {
