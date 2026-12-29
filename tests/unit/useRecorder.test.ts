@@ -797,12 +797,16 @@ describe('unmounting', () => {
   });
 
   // Android: releasing the recorder cancels the time limit on its own prepare.
-  test.each([['', false], [' after a cancel', true]])('while a prepare never answers%s does not block the next screen', async (_name, cancel) => {
+  test.each<[string, ('start' | 'stop')[]]>([
+    ['', []],
+    [' after a cancel', ['stop']],
+    [' after a cancel and another start', ['stop', 'start']],
+  ])('while a prepare never answers%s does not block the next screen', async (_name, taps) => {
     jest.replaceProperty(Platform, 'OS', 'android');
     mockNative.prepare = () => new Promise(() => {});
     const old = await open();
     await old.tap('start');
-    if (cancel) await old.tap('stop');
+    for (const tap of taps) await old.tap(tap);
     await old.unmount();
     mockNative = new FakeRecorder();
     mockCalls = [];
@@ -811,6 +815,21 @@ describe('unmounting', () => {
     await pass(2 * SECOND);
     expect(next.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
     expect(mockCalls).toEqual(['mode off', 'permission', 'mode on', 'prepare', 'record']);
+  });
+
+  test('a lost take is still reported when another screen has the microphone next', async () => {
+    const first = await recording(20 * SECOND);
+    mockNative.onStop = () => Promise.reject(new Error('x'));
+    mockNative = new FakeRecorder();
+    const second = await open();
+    await act(async () => {
+      void first.now.stop();
+      void second.now.start();
+      void first.now.start();
+    });
+    await pass(3 * SECOND);
+    expect(second.now.machine.state).toBe('recording');
+    expect(first.now).toMatchObject({ machine: { state: 'stopped' }, uri: null, problem: 'take-lost' });
   });
 
   test('while a prepare still finishing holds the next screen up only briefly', async () => {

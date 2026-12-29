@@ -93,7 +93,6 @@ type Take = {
   onFinished: (status: RecordingStatus) => void;
   /** Settles when the screen unmounts. */
   abandoned: Promise<void>;
-  abandon: () => void;
 };
 
 /**
@@ -109,16 +108,12 @@ const microphone: { take: Take | null; started: Promise<void>; released: Promise
   released: Promise.resolve(),
 };
 
-function newTake(recorder: AudioRecorder): Take {
+function newTake(recorder: AudioRecorder, abandoned: Promise<void>): Take {
   let onFinished: Take['onFinished'] = () => {};
   const finished = new Promise<RecordingStatus>((resolve) => {
     onFinished = resolve;
   });
-  let abandon = () => {};
-  const abandoned = new Promise<void>((resolve) => {
-    abandon = resolve;
-  });
-  return { recorder, phase: 'starting', uri: null, startedAt: 0, finished, onFinished, abandoned, abandon };
+  return { recorder, phase: 'starting', uri: null, startedAt: 0, finished, onFinished, abandoned };
 }
 
 /**
@@ -252,9 +247,9 @@ export function useRecorder(): Recorder {
   // Native events arrive between renders, so the truth is here and `view` follows it.
   const latest = useRef(view);
   const current = useRef<Take | null>(null);
-  /** The last one started. Unlike `current`, kept after a cancel, while it cleans up. */
-  const last = useRef<Take | null>(null);
   const mounted = useRef(true);
+  /** Settles on unmount, for every take this screen began, cancelled ones included. */
+  const unmounted = useRef<Promise<void>>(Promise.resolve());
 
   const show = useCallback((change: Partial<View>) => {
     latest.current = { ...latest.current, ...change };
@@ -302,12 +297,16 @@ export function useRecorder(): Recorder {
   // Before useAudioRecorder, so that on unmount this runs before it releases the recorder.
   useEffect(() => {
     mounted.current = true;
+    let settle = () => {};
+    unmounted.current = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
     return () => {
       mounted.current = false;
       const take = current.current;
       if (take?.phase === 'recording') end(take);
       else if (take) take.phase = 'ended';
-      last.current?.abandon();
+      settle();
       current.current = null;
     };
   }, [end]);
@@ -396,9 +395,8 @@ export function useRecorder(): Recorder {
 
   const start = useCallback(async () => {
     if (current.current || !mounted.current) return;
-    const take = newTake(recorder);
+    const take = newTake(recorder, unmounted.current);
     current.current = take;
-    last.current = take;
     show({ problem: null });
     const before = microphone.started;
     const beginning = (async () => {
@@ -406,10 +404,10 @@ export function useRecorder(): Recorder {
       // Read only now: another screen's take may have ended since the tap.
       await microphone.released;
       if (take.phase === 'ended') return null;
-      // Another screen's. Waiting would start this one minutes after the tap.
-      if (microphone.take) return 'start-failed';
       // Set since the tap, so it is the take before that was lost.
-      return latest.current.problem ?? begin(take);
+      if (latest.current.problem) return latest.current.problem;
+      // Another screen's. Waiting would start this one minutes after the tap.
+      return microphone.take ? 'start-failed' : begin(take);
     })();
     microphone.started = beginning.then(() => {});
     const problem = await beginning;
