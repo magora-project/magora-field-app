@@ -355,7 +355,7 @@ describe('sending', () => {
     expect(mockDeleted).toEqual([FILE]);
     expect(title('Discarded')).toBeTruthy();
     // The upload may have worked, and nobody but the server can delete that.
-    expect(screen.getByText(/recording may still be on the server/)).toBeTruthy();
+    expect(screen.getByText(/may still be on the server/)).toBeTruthy();
   });
 
   test('offline, a failed send can still be discarded, and it says what is not known', async () => {
@@ -365,7 +365,7 @@ describe('sending', () => {
     await record();
     await press('Discard');
     expect(mockDeleted).toEqual([FILE]);
-    expect(screen.getByText(/recording may still be on the server/)).toBeTruthy();
+    expect(screen.getByText(/may still be on the server/)).toBeTruthy();
     await press('Listen again');
     expect(button('Start listening')).toBeEnabled();
   });
@@ -610,6 +610,30 @@ describe('location', () => {
       await press('Discard');
       expect(mockData.sendListen).not.toHaveBeenCalled();
       expect(mockDeleted).toEqual([FILE]);
+    });
+
+    test('a second tap does not answer the question', async () => {
+      mockPosition.mockRejectedValue(new Error('unavailable'));
+      await open();
+      await record();
+      mockPosition.mockResolvedValue(SPOT);
+      await act(() => jest.advanceTimersByTimeAsync(180_000));
+      await fireEvent.press(button('Try again'));
+      expect(button('Yes, I am still here')).toBeDisabled();
+      await fireEvent.press(button('Yes, I am still here'));
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+      await flush();
+      expect(button('Yes, I am still here')).toBeEnabled();
+    });
+
+    test('ended long before the app could notice: it asks', async () => {
+      await open();
+      await recording();
+      jest.setSystemTime(Date.now() + 3_600_000);
+      await recorder({ machine: { state: 'stopped', elapsedMs: 20_000 } });
+      await recorder({ uri: FILE });
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      expect(mockData.sendListen).not.toHaveBeenCalled();
     });
 
     test('a permission prompt answered much later does not place the take there', async () => {
@@ -906,6 +930,18 @@ test('unmounted during a send, the file is kept until the send ends', async () =
   await record();
   await screen.unmount();
   expect(mockDeleted).toEqual([]);
+  await act(async () => send.resolve());
+  expect(mockDeleted).toEqual([FILE]);
+  // Nobody is there to see the result.
+  expect(mockData.pollListen).not.toHaveBeenCalled();
+});
+
+test('unmounted during a send that then fails, the file is deleted', async () => {
+  const send = Promise.withResolvers<void>();
+  mockData.sendListen.mockReturnValue(send.promise);
+  await open();
+  await record();
+  await screen.unmount();
   await act(async () => send.reject(new TypeError('Network request failed')));
   expect(mockDeleted).toEqual([FILE]);
 });

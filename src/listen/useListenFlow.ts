@@ -189,7 +189,7 @@ export function useListenFlow() {
       // Unmounted meanwhile, so nothing can send it any more.
       if (current.current !== take && !take.sent) deleteAudio(take.uri);
     }
-    await hear(take);
+    if (current.current === take) await hear(take);
   }, [hear, show]);
 
   // The take's time and time zone are those of its start.
@@ -211,8 +211,9 @@ export function useListenFlow() {
       uri,
       ext: Platform.OS === 'web' ? 'webm' : 'm4a',
       ...began.current,
-      // A take can end by itself with the phone locked, and the app be opened hours later.
-      endedAt: isInFront() ? Date.now() : 0,
+      // A take can end by itself with the phone locked, and the app be opened, or even
+      // notice, hours later. So not simply now.
+      endedAt: isInFront() ? Date.parse(began.current.detectedAt) + machine.elapsedMs : 0,
       userId: session?.user.id,
     };
     advance();
@@ -274,9 +275,12 @@ export function useListenFlow() {
     inFlight.current = true;
     setActing(name);
     setActionProblem(null);
-    await work(take);
-    inFlight.current = false;
-    setActing(null);
+    try {
+      await work(take);
+    } finally {
+      inFlight.current = false;
+      setActing(null);
+    }
   };
 
   const post = () =>

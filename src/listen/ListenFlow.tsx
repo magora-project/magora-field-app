@@ -270,7 +270,7 @@ function faceOf(flow: Flow): Face {
             'never-sent': 'The recording is deleted.',
             deleted: 'This Listen is deleted from your account.',
             'maybe-sent':
-              'The recording is deleted here. Part of the send may have worked, so a private copy of the recording may still be on the server.',
+              'The recording is deleted here. Part of the send may have worked, so a private copy of this Listen or its recording may still be on the server.',
           }[step.left],
         ],
         actions: [listenAgain],
@@ -288,12 +288,18 @@ export function ListenFlow() {
   const insets = useSafeAreaInsets();
   const { title, lines = [], problem, waiting, body, actions = [] } = faceOf(flow);
 
+  // One step can have several screens, and buttons can come and go within one.
   const { at } = flow.step;
+  const shown = [at, title, ...actions.map(({ id, label }) => id ?? label)].join('|');
   const [ready, setReady] = useState<string | null>(null);
   useEffect(() => {
-    const timer = setTimeout(() => setReady(at), SECOND_TAP_MS);
-    return () => clearTimeout(timer);
-  }, [at]);
+    const timer = setTimeout(() => setReady(shown), SECOND_TAP_MS);
+    return () => {
+      clearTimeout(timer);
+      // So that coming straight back to this screen waits again.
+      setReady(null);
+    };
+  }, [shown]);
 
   // VoiceOver ignores the live region that announces these elsewhere.
   const said = [title, problem, ...lines].filter(Boolean).join('. ');
@@ -338,7 +344,7 @@ export function ListenFlow() {
               // Never by position: focus would carry over from another step's button.
               key={`${at} ${id ?? label}`}
               accessibilityRole="button"
-              disabled={off || ready !== at}
+              disabled={off || ready !== shown}
               onPress={() => void onPress()}
               style={[
                 styles.button,
