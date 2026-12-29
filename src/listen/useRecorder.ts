@@ -22,6 +22,7 @@ const POLL_MS = 250;
 // A native limit can fire a moment before our own clock reaches it.
 const LIMIT_SLACK_MS = 1_000;
 const STOP_LIMIT_MS = 5_000;
+const ABANDONED_LIMIT_MS = 1_000;
 // The finished event comes with the stop. iOS may send none after an interruption.
 const FINISHED_LIMIT_MS = 5_000;
 const FINISHED_LIMIT_IOS_MS = 1_000;
@@ -90,15 +91,21 @@ type Take = {
   status?: RecordingStatus;
   finished: Promise<RecordingStatus>;
   onFinished: (status: RecordingStatus) => void;
+  /** Settles when the screen unmounts. */
+  abandoned: Promise<void>;
+  abandon: () => void;
 };
 
 /**
  * The audio mode is the whole app's, so who has the microphone is too: one screen's take
- * must not end another's. `take` is the one recording now. `released` settles once the
- * last one has left recording mode, or has finished starting.
+ * must not end another's.
+ * - `take`: the one recording now.
+ * - `started`: settles once the last `start` has begun recording or given up.
+ * - `released`: settles once the last take to record has left recording mode.
  */
-const microphone: { take: Take | null; released: Promise<void> } = {
+const microphone: { take: Take | null; started: Promise<void>; released: Promise<void> } = {
   take: null,
+  started: Promise.resolve(),
   released: Promise.resolve(),
 };
 
@@ -107,7 +114,27 @@ function newTake(recorder: AudioRecorder): Take {
   const finished = new Promise<RecordingStatus>((resolve) => {
     onFinished = resolve;
   });
-  return { recorder, phase: 'starting', uri: null, startedAt: 0, finished, onFinished };
+  let abandon = () => {};
+  const abandoned = new Promise<void>((resolve) => {
+    abandon = resolve;
+  });
+  return { recorder, phase: 'starting', uri: null, startedAt: 0, finished, onFinished, abandoned, abandon };
+}
+
+/**
+ * Prepares the recorder. Android can leave this unanswered for good if the recorder is
+ * released meanwhile, so after an unmount it is given up. Web is not: only its answer
+ * lets the microphone be freed.
+ */
+async function prepare({ recorder, abandoned }: Take): Promise<void> {
+  const prepared = recorder.prepareToRecordAsync();
+  if (Platform.OS === 'web') return prepared;
+  const givenUp = abandoned
+    .then(() => within(ABANDONED_LIMIT_MS, prepared.then(() => true)))
+    .then((done) => {
+      if (!done) throw new Error('The recorder was released');
+    });
+  await Promise.race([prepared, givenUp]);
 }
 
 /** The result, or `undefined` if it rejects or takes longer than `ms`. */
@@ -165,8 +192,9 @@ function finalLength({ recorder, startedAt }: Take): number {
 
 /**
  * Stops the native recorder and returns the finished audio, or null if it cannot be
- * trusted. `length` is the take's, in ms. An `abandoned` one's recorder is released on
- * unmount, so its finished event never comes.
+ * trusted. Never rejects: every later take waits for it. `length` is the take's, in ms.
+ * An `abandoned` one's recorder is released on unmount, and on phones its finished event
+ * then never comes.
  */
 async function stopNative(take: Take, length = 0, abandoned = false): Promise<string | null> {
   const ios = Platform.OS === 'ios';
@@ -186,7 +214,11 @@ async function stopNative(take: Take, length = 0, abandoned = false): Promise<st
   }
   const wait = abandoned ? 0 : ios ? FINISHED_LIMIT_IOS_MS : FINISHED_LIMIT_MS;
   const status = await within(wait, take.finished);
-  take.subscription?.remove();
+  try {
+    take.subscription?.remove();
+  } catch {
+    // The take is safe all the same.
+  }
   if (Platform.OS === 'web') take.uri = status?.url ?? null;
   // A failed stop on Android, an error, and an iOS media services reset name no file:
   // what they leave is not complete. iOS does not say if a normal finish went wrong.
@@ -220,6 +252,8 @@ export function useRecorder(): Recorder {
   // Native events arrive between renders, so the truth is here and `view` follows it.
   const latest = useRef(view);
   const current = useRef<Take | null>(null);
+  /** The last one started. Unlike `current`, kept after a cancel, while it cleans up. */
+  const last = useRef<Take | null>(null);
   const mounted = useRef(true);
 
   const show = useCallback((change: Partial<View>) => {
@@ -252,8 +286,7 @@ export function useRecorder(): Recorder {
         setLevel(0);
       }
       microphone.released = (async () => {
-        // `released` must never reject: every later take waits for it.
-        const audio = await stopNative(take, event && length, !event).catch(() => null);
+        const audio = await stopNative(take, event && length, !event);
         if (keep && audio && mounted.current) {
           show({ uri: audio });
         } else {
@@ -274,6 +307,7 @@ export function useRecorder(): Recorder {
       const take = current.current;
       if (take?.phase === 'recording') end(take);
       else if (take) take.phase = 'ended';
+      last.current?.abandon();
       current.current = null;
     };
   }, [end]);
@@ -318,7 +352,7 @@ export function useRecorder(): Recorder {
         // Before preparing: Android then binds the service that records in the background.
         await setAudioModeAsync(RECORDING_MODE);
         if (!cancelled()) {
-          await take.recorder.prepareToRecordAsync();
+          await prepare(take);
           prepared = true;
           if (Platform.OS !== 'web') take.uri = take.recorder.uri;
         }
@@ -351,7 +385,7 @@ export function useRecorder(): Recorder {
         } catch {
           // Nothing more can be done.
         }
-        await stopNative(take).catch(() => null);
+        await stopNative(take, 0, !mounted.current);
       }
       deleteAudio(take.uri);
       await leaveRecordingMode();
@@ -364,17 +398,20 @@ export function useRecorder(): Recorder {
     if (current.current || !mounted.current) return;
     const take = newTake(recorder);
     current.current = take;
+    last.current = take;
     show({ problem: null });
-    const before = microphone.released;
+    const before = microphone.started;
     const beginning = (async () => {
       await before;
+      // Read only now: another screen's take may have ended since the tap.
+      await microphone.released;
       if (take.phase === 'ended') return null;
       // Another screen's. Waiting would start this one minutes after the tap.
       if (microphone.take) return 'start-failed';
       // Set since the tap, so it is the take before that was lost.
       return latest.current.problem ?? begin(take);
     })();
-    microphone.released = beginning.then(() => {});
+    microphone.started = beginning.then(() => {});
     const problem = await beginning;
     if (take.phase === 'starting') {
       current.current = null;
@@ -390,6 +427,8 @@ export function useRecorder(): Recorder {
       // Still starting: `begin` sees this and cleans up.
       take.phase = 'ended';
       current.current = null;
+      await microphone.started;
+      return;
     }
     await microphone.released;
   }, [end]);

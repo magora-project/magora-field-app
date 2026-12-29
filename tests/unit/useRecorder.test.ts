@@ -697,7 +697,7 @@ describe('ended by the phone', () => {
     expect(mockCalls.at(-1)).toBe('mode off');
   });
 
-  test('an error while letting go still leaves recording mode and allows the next take', async () => {
+  test('an error while letting go costs neither the take nor the next one', async () => {
     const add = mockNative.addListener.bind(mockNative);
     mockNative.addListener = (name, listener) => {
       add(name, listener);
@@ -705,7 +705,7 @@ describe('ended by the phone', () => {
     };
     const recorder = await recording(20 * SECOND);
     await recorder.stop();
-    expect(recorder.now.problem).toBe('take-lost');
+    expect(recorder.now).toMatchObject({ uri: 'file:///cache/take-1.m4a', problem: null });
     expect(mockCalls.at(-1)).toBe('mode off');
     await recorder.start();
     expect(recorder.now.machine.state).toBe('recording');
@@ -770,6 +770,64 @@ describe('unmounting', () => {
     expect(first.now.uri).not.toBeNull();
     await second.start();
     expect(second.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
+  });
+
+  test.each([
+    ['just before', ['next', 'first']],
+    ['just after', ['first', 'next']],
+  ])('a second screen started %s the first one stops waits for its cleanup', async (_name, order) => {
+    const first = await recording(20 * SECOND);
+    const gate = deferred();
+    const firstNative = mockNative;
+    firstNative.onStop = () => gate.promise.then(() => firstNative.finish());
+    mockNative = new FakeRecorder();
+    const second = await open();
+    mockCalls = [];
+    // In one turn, so neither has got anywhere when the other is called.
+    await act(async () => {
+      for (const who of order) void (who === 'first' ? first.now.stop() : second.now.start());
+    });
+    await pass(SECOND);
+    expect(mockCalls).toEqual(['stop']);
+    await act(async () => gate.resolve());
+    await pass(SECOND);
+    expect(mockCalls.filter((call) => call.startsWith('mode'))).toEqual(['mode off', 'mode on']);
+    expect(first.now.uri).not.toBeNull();
+    expect(second.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
+  });
+
+  // Android: releasing the recorder cancels the time limit on its own prepare.
+  test.each([['', false], [' after a cancel', true]])('while a prepare never answers%s does not block the next screen', async (_name, cancel) => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    mockNative.prepare = () => new Promise(() => {});
+    const old = await open();
+    await old.tap('start');
+    if (cancel) await old.tap('stop');
+    await old.unmount();
+    mockNative = new FakeRecorder();
+    mockCalls = [];
+    const next = await open();
+    await next.tap('start');
+    await pass(2 * SECOND);
+    expect(next.now).toMatchObject({ machine: { state: 'recording' }, problem: null });
+    expect(mockCalls).toEqual(['mode off', 'permission', 'mode on', 'prepare', 'record']);
+  });
+
+  test('while a prepare still finishing holds the next screen up only briefly', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const gate = deferred();
+    mockNative.prepare = () => gate.promise;
+    // Released, so stop fails and no finished event comes.
+    mockNative.onStop = () => Promise.reject(new Error('x'));
+    const old = await open();
+    await old.tap('start');
+    await old.unmount();
+    await act(async () => gate.resolve());
+    mockNative = new FakeRecorder();
+    const next = await open();
+    await next.tap('start');
+    await pass(SECOND);
+    expect(next.now.machine.state).toBe('recording');
   });
 
   test('while start is preparing records nothing', async () => {
