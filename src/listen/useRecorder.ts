@@ -401,8 +401,13 @@ export function useRecorder(): Recorder {
     const before = microphone.started;
     const beginning = (async () => {
       await before;
-      // Read only now: another screen's take may have ended since the tap.
-      await microphone.released;
+      // Another screen's take may have ended since the tap, or during this wait. Nothing
+      // can come between the last check here and the ones below.
+      let released;
+      do {
+        released = microphone.released;
+        await released;
+      } while (released !== microphone.released);
       if (take.phase === 'ended') return null;
       // Set since the tap, so it is the take before that was lost.
       if (latest.current.problem) return latest.current.problem;

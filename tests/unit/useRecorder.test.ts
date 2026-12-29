@@ -817,6 +817,36 @@ describe('unmounting', () => {
     expect(mockCalls).toEqual(['mode off', 'permission', 'mode on', 'prepare', 'record']);
   });
 
+  // Every gap between the queued start's own waits, one microtask at a time.
+  test('a first screen that stops at any point in a second start is waited for or refuses it', async () => {
+    for (let ticks = 0; ticks <= 12; ticks++) {
+      mockNative = new FakeRecorder();
+      const first = await recording(20 * SECOND);
+      const gate = deferred();
+      const firstNative = mockNative;
+      firstNative.onStop = () => gate.promise.then(() => firstNative.finish());
+      mockNative = new FakeRecorder();
+      const second = await open();
+      mockCalls = [];
+      await act(async () => {
+        void second.now.start();
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
+        void first.now.stop();
+      });
+      await pass(SECOND);
+      expect([ticks, mockCalls]).toEqual([ticks, ['stop']]);
+      await act(async () => gate.resolve());
+      await pass(SECOND);
+      const { machine, problem } = second.now;
+      expect([ticks, machine.state, problem]).toEqual(
+        problem ? [ticks, 'ready', 'start-failed'] : [ticks, 'recording', null],
+      );
+      await first.unmount();
+      await second.unmount();
+      await pass(6 * SECOND);
+    }
+  });
+
   test('a lost take is still reported when another screen has the microphone next', async () => {
     const first = await recording(20 * SECOND);
     mockNative.onStop = () => Promise.reject(new Error('x'));
