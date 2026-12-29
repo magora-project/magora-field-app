@@ -56,6 +56,8 @@ class FakeRecorder {
     mockCalls.push('record');
     this.started = options;
     if (!this.opens) return;
+    // A file under way has bytes long before it is complete.
+    if (this.uri?.startsWith('file:')) mockFiles.set(this.uri, 500);
     this.state = 'recording';
     this.since = performance.now();
     this.held = 0;
@@ -158,6 +160,8 @@ const revoke = jest.fn((uri: string) => void mockFiles.delete(uri));
 
 beforeEach(() => {
   jest.useFakeTimers();
+  // As on a phone, where the clock is far from 0 when a take starts.
+  jest.advanceTimersByTime(3_600_000);
   mockCalls = [];
   mockFiles = new Map();
   mockNative = new FakeRecorder();
@@ -238,7 +242,12 @@ describe('starting', () => {
     const recorder = await recording();
     expect(mockSetMode).toHaveBeenCalledWith(
       // iOS refuses to record unless playsInSilentMode is also set.
-      expect.objectContaining({ allowsRecording: true, allowsBackgroundRecording: true, playsInSilentMode: true }),
+      {
+        allowsRecording: true,
+        allowsBackgroundRecording: true,
+        playsInSilentMode: true,
+        interruptionMode: 'doNotMix',
+      },
     );
     // Android picks its foreground service from the mode, so the mode comes first.
     expect(mockCalls).toEqual(['permission', 'mode on', 'prepare', 'record']);
@@ -335,6 +344,19 @@ describe('starting', () => {
     expect(recorder.now.machine.state).toBe('recording');
   });
 
+  test('a start after a cancelled one waits until that has left recording mode', async () => {
+    const gate = deferred();
+    mockNative.prepare = () => gate.promise;
+    const recorder = await open();
+    await recorder.tap('start');
+    await recorder.tap('stop');
+    await recorder.tap('start');
+    await act(async () => gate.resolve());
+    await pass(2 * SECOND);
+    expect(mockCalls.filter((call) => call.startsWith('mode'))).toEqual(['mode on', 'mode off', 'mode on']);
+    expect(recorder.now.machine.state).toBe('recording');
+  });
+
   test('Android: start works at once after a cancelled one', async () => {
     jest.replaceProperty(Platform, 'OS', 'android');
     const gate = deferred();
@@ -392,6 +414,29 @@ describe('recording', () => {
     expect(recorder.now).toMatchObject({ uri: 'file:///cache/take-1.m4a', level: 0, problem: null });
   });
 
+  test.each(['ios', 'android', 'web'] as const)('a finished event that comes after the stop: %s', async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const recorder = await recording(20 * SECOND);
+    mockNative.onStop = async () => void setTimeout(() => mockNative.finish(), 300);
+    await recorder.tap('stop');
+    expect(recorder.now.uri).toBeNull();
+    await pass(SECOND);
+    expect(recorder.now).toMatchObject({ uri: expect.stringContaining('take-1'), problem: null });
+  });
+
+  test('stop resolves only once the take is saved, even if recording mode cannot be left', async () => {
+    const recorder = await recording(20 * SECOND);
+    const gate = deferred();
+    mockNative.onStop = () => gate.promise.then(() => mockNative.finish());
+    mockSetMode.mockRejectedValue(new Error('x'));
+    const done = jest.fn();
+    await act(async () => void recorder.now.stop().then(done));
+    expect(done).not.toHaveBeenCalled();
+    await act(async () => gate.resolve());
+    expect(done).toHaveBeenCalled();
+    expect(recorder.now.uri).not.toBeNull();
+  });
+
   test('the final length is read before the native stop, so 15.1 s is kept', async () => {
     const recorder = await recording(14.9 * SECOND);
     // Between two polls: only the read at stop can see these last 200 ms.
@@ -429,7 +474,11 @@ describe('recording', () => {
     await recorder.stop();
     expect(mockCalls.slice(-3)).toEqual(['stop', 'session off', 'mode off']);
     expect(mockSetMode).toHaveBeenLastCalledWith(
-      expect.objectContaining({ allowsRecording: false, allowsBackgroundRecording: false }),
+      expect.objectContaining({
+        allowsRecording: false,
+        allowsBackgroundRecording: false,
+        interruptionMode: 'mixWithOthers',
+      }),
     );
   });
 
@@ -577,6 +626,21 @@ describe('ended by the phone', () => {
     expect(recorder.now.uri).not.toBeNull();
   });
 
+  test('a native limit that fires just early is still max-length', async () => {
+    stallTimers();
+    const recorder = await recording(299.9 * SECOND);
+    await act(async () => mockNative.finish());
+    expect(recorder.now.machine).toEqual({ state: 'stopped', elapsedMs: 300_000, reason: 'max-length' });
+  });
+
+  test('a stop just before the limit keeps its own length', async () => {
+    const recorder = await recording(299.5 * SECOND);
+    await recorder.tap('stop');
+    expect(recorder.now.machine).toEqual({ state: 'stopped', elapsedMs: 299_500 });
+    await pass(3 * SECOND);
+    expect(recorder.now.uri).not.toBeNull();
+  });
+
   test("Android's Stop notification keeps a long take though timers stalled", async () => {
     stallTimers();
     const recorder = await recording(120 * SECOND);
@@ -600,6 +664,7 @@ describe('ended by the phone', () => {
   test.each<[string, () => Promise<void>]>([
     ['the native stop fails (Android)', async () => mockNative.emit({ hasError: true, error: 'x' })],
     ['the file is empty', async () => mockNative.finish(0)],
+    ['iOS reports the error just after the stop', async () => void setTimeout(() => mockNative.emit({ hasError: true }), 300)],
     ['the native stop rejects', () => Promise.reject(new Error('x'))],
     ['the native stop never answers', () => new Promise(() => {})],
   ])('take-lost when %s', async (_name, onStop) => {
@@ -691,6 +756,8 @@ describe('web', () => {
     await recorder.tap('stop');
     await pass(20 * SECOND);
     expect(recorder.now).toMatchObject({ uri: null, problem: 'take-lost' });
+    // It may still be uploading.
+    expect(revoke).not.toHaveBeenCalled();
   });
 
   test('a discarded take is revoked', async () => {
