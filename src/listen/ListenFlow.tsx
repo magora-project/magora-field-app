@@ -55,6 +55,7 @@ function readyProblem(problem: Extract<Step, { at: 'ready' }>['problem']): strin
 const ACTION_PROBLEMS: Record<ActionProblem, string> = {
   'signed-out': 'You are signed out. Sign in, then try again.',
   'wrong-account': 'This Listen belongs to another account. Sign in with that account to change it.',
+  'session-unread': 'We could not check your sign-in. Check your connection, then try again.',
   'maybe-posted': 'We could not confirm the post, so it may be on the map. Post again to be sure, or discard it.',
   'not-discarded': 'We could not confirm that it was discarded. Check your connection, then try again.',
 };
@@ -109,7 +110,7 @@ function faceOf(flow: Flow): Face {
   const signIn: Action = { label: 'Sign in', onPress: flow.signIn };
   const listenAgain: Action = { label: 'Listen again', onPress: flow.leave };
   const discard: Action = { id: 'discard', label: flow.acting === 'discarding' ? 'Discarding…' : 'Discard', onPress: flow.discard };
-  const askSignIn = flow.actionProblem === 'signed-out' || flow.actionProblem === 'wrong-account' ? [signIn] : [];
+  const askSignIn = ['signed-out', 'wrong-account', 'session-unread'].includes(flow.actionProblem ?? '') ? [signIn] : [];
 
   switch (step.at) {
     case 'ready': {

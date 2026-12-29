@@ -18,7 +18,7 @@ import { requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { supabase } from '../lib/supabase';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
-import { type Machine, MAX_MS } from './recorderMachine';
+import type { Machine } from './recorderMachine';
 import { settleWithin } from './settleWithin';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
@@ -56,8 +56,9 @@ export type Step =
 /**
  * Why a post or a discard did not go through.
  * - `maybe-posted`: no answer to the post, so it may be public.
+ * - `session-unread`: whose Listen it is could not be checked, for example offline.
  */
-export type ActionProblem = 'signed-out' | 'wrong-account' | 'maybe-posted' | 'not-discarded';
+export type ActionProblem = 'signed-out' | 'wrong-account' | 'session-unread' | 'maybe-posted' | 'not-discarded';
 
 /** The steps after the recorder's. */
 type Later = Exclude<Step, { at: 'ready' | 'starting' | 'recording' | 'saving' }>;
@@ -65,7 +66,7 @@ type Later = Exclude<Step, { at: 'ready' | 'starting' | 'recording' | 'saving' }
 type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> & {
   /** When it ended, or when the person last said they were still there, in ms. 0 if they may not have been. */
   endedAt: number;
-  /** The account signed in when the take ended, or else the first one after. Set once: a take never changes account. */
+  /** The account signed in when the take started, or else the first one after. Set once: a take never changes account. */
   userId?: string;
   spot?: Spot;
   /** A send has begun, so there may be a row on the server. */
@@ -121,7 +122,10 @@ export function useListenFlow() {
   const [settled, setSettled] = useState<Machine | null>(null);
 
   const current = useRef<Take | null>(null);
-  const began = useRef<Pick<Take, 'detectedAt' | 'deviceInfo'> | null>(null);
+  const began = useRef<Pick<Take, 'detectedAt' | 'deviceInfo' | 'userId'> | null>(null);
+  /** The length at the last moment the take was seen recording, in ms. */
+  const lastSeen = useRef(0);
+  const signedInAs = useRef<string | undefined>(undefined);
   const attempt = useRef(0);
   // State updates too late to stop a second tap.
   const inFlight = useRef(false);
@@ -192,12 +196,20 @@ export function useListenFlow() {
     if (current.current === take) await hear(take);
   }, [hear, show]);
 
-  // The take's time and time zone are those of its start.
+  // Before the effects that read it.
+  useEffect(() => {
+    signedInAs.current = session?.user.id;
+  }, [session]);
+
+  // The take's time, time zone and account are those of its start.
   useEffect(() => {
     if (machine.state !== 'recording') return;
     const now = new Date();
-    began.current = { detectedAt: now.toISOString(), deviceInfo: { tz_offset: now.getTimezoneOffset() } };
+    began.current = { detectedAt: now.toISOString(), deviceInfo: { tz_offset: now.getTimezoneOffset() }, userId: signedInAs.current };
   }, [machine.state]);
+  useEffect(() => {
+    if (machine.state === 'recording') lastSeen.current = machine.elapsedMs;
+  }, [machine]);
 
   // The recorder says `stopped` a moment before the audio, or its loss, is known.
   const ended = machine.state === 'stopped' && machine !== settled;
@@ -212,12 +224,13 @@ export function useListenFlow() {
       ext: Platform.OS === 'web' ? 'webm' : 'm4a',
       ...began.current,
       // A take can end by itself with the phone locked, and the app be opened, or even
-      // notice, hours later. So not simply now, and `elapsedMs` can then be hours too.
-      endedAt: isInFront() ? Date.parse(began.current.detectedAt) + Math.min(machine.elapsedMs, MAX_MS) : 0,
-      userId: session?.user.id,
+      // notice, much later. So not now, nor by the final length, which can come from the
+      // clock: only when it was last seen recording.
+      endedAt: isInFront() ? Date.parse(began.current.detectedAt) + lastSeen.current : 0,
+      userId: began.current.userId ?? signedInAs.current,
     };
     advance();
-  }, [ended, uri, problem, machine, session, advance]);
+  }, [ended, uri, problem, machine, advance]);
 
   // Goes on after sign-in. Only news of a session counts, so a refused one cannot loop.
   const waitingFor = useRef<Later | null>(null);
@@ -295,7 +308,7 @@ export function useListenFlow() {
           // Its own account cannot see it either: an earlier discard did work.
           const account = await accountNow().catch(() => undefined);
           if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
-          return setActionProblem('wrong-account');
+          return setActionProblem(account === undefined ? 'session-unread' : 'wrong-account');
         }
         setMaybePublic(true);
         setActionProblem('maybe-posted');
@@ -332,7 +345,10 @@ export function useListenFlow() {
       // Null from useSession does not prove the person is signed out, so ask first.
       const account = await accountNow().catch(() => undefined);
       if (current.current !== take) return;
-      if (account === undefined && waiting) return show(take, { at: 'send-failed', why: 'connection' });
+      if (account === undefined) {
+        if (waiting) return show(take, { at: 'send-failed', why: 'connection' });
+        return setActionProblem('session-unread');
+      }
       if (!account || (take.userId && account !== take.userId)) return requireSession('/listen');
       // Signed in after all. Not awaited: it goes on until the result.
       if (waiting) advance();

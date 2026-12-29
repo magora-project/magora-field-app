@@ -476,6 +476,17 @@ describe('signing in', () => {
     expect(mockData.sendListen).not.toHaveBeenCalled();
   });
 
+  test('a take belongs to the account that started it', async () => {
+    await open();
+    await recording();
+    await signInAs(sessionOf('someone-else'));
+    await recording(20_000);
+    await recorder({ machine: { state: 'stopped', elapsedMs: 20_000 } });
+    await recorder({ uri: FILE });
+    expect(screen.getByRole('alert')).toHaveTextContent(/another account/);
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+  });
+
   test('a take never moves to another account', async () => {
     mockData.sendListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
     await open();
@@ -642,6 +653,18 @@ describe('location', () => {
       jest.setSystemTime(Date.now() + 3_600_000);
       // useRecorder falls back to the clock when the native recorder has already stopped.
       await recorder({ machine: { state: 'stopped', elapsedMs: 3_600_000, reason: 'max-length' } });
+      await recorder({ uri: FILE });
+      expect(title('Are you still where you recorded this?')).toBeTruthy();
+      expect(mockData.sendListen).not.toHaveBeenCalled();
+    });
+
+    test('ended while the app was asleep: the clock length is not taken for its end', async () => {
+      await open();
+      await recording();
+      await recording(20_000);
+      // Stopped from the notification at about 20 s, and noticed at 4 minutes.
+      jest.setSystemTime(Date.now() + 240_000);
+      await recorder({ machine: { state: 'stopped', elapsedMs: 240_000 } });
       await recorder({ uri: FILE });
       expect(title('Are you still where you recorded this?')).toBeTruthy();
       expect(mockData.sendListen).not.toHaveBeenCalled();
@@ -874,6 +897,21 @@ describe('posting', () => {
       post.props.onClick({ stopPropagation: () => {}, persist: () => {} });
     });
     expect(mockData.publishListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('a session that cannot be read keeps the result and is not called another account', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('not-found', 'gone'));
+    await open();
+    await record();
+    mockAuthState = { data: { session: null }, error: new Error('offline') };
+    await press('Post to the map');
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not check your sign-in/);
+    await press('Sign in');
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not check your sign-in/);
+    mockAuthState = signedInAs(ME);
+    await press('Post to the map');
+    expect(title('Posted')).toBeTruthy();
   });
 
   test('a discard that fails keeps the result, and a repeat that finds nothing is done', async () => {
