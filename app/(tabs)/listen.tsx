@@ -1,5 +1,5 @@
-import { Placeholder } from '../../src/components/Placeholder';
+import { ListenFlow } from '../../src/listen/ListenFlow';
 
 export default function Listen() {
-  return <Placeholder title="Listen" line="Recording will be here." />;
+  return <ListenFlow />;
 }

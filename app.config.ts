@@ -39,6 +39,18 @@ const config: ExpoConfig = {
         enableBackgroundRecording: true,
       },
     ],
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          "Magora uses this spot's location to hear who's here. If you post, your pin is rounded to about a block.",
+        // Only while the app is in use, and nothing about motion.
+        locationAlwaysPermission: false,
+        locationAlwaysAndWhenInUsePermission: false,
+        locationFullAccuracyPermission: false,
+        motionUsagePermission: false,
+      },
+    ],
     ...(localBuild ? [['expo-build-properties', { android: { usesCleartextTraffic: true } }] as [string, unknown]] : []),
   ],
   experiments: {

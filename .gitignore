@@ -4,6 +4,7 @@ dist/
 web-build/
 expo-env.d.ts
 coverage/
+test-results/
 .env.local
 .env*.local
 ios/
