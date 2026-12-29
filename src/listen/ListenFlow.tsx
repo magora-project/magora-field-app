@@ -56,7 +56,7 @@ const ACTION_PROBLEMS: Record<ActionProblem, string> = {
   'signed-out': 'You are signed out. Sign in, then try again.',
   'wrong-account': 'This Listen belongs to another account. Sign in with that account to change it.',
   'maybe-posted': 'We could not confirm the post, so it may be on the map. Post again to be sure, or discard it.',
-  'not-discarded': 'It could not be discarded. Check your connection, then try again.',
+  'not-discarded': 'We could not confirm that it was discarded. Check your connection, then try again.',
 };
 
 function heading(voices: number): string {
@@ -259,7 +259,7 @@ function faceOf(flow: Flow): Face {
     case 'posted':
       return {
         title: 'Posted',
-        lines: ['Thank you. A voice that is unusual for this area may not show on the map.'],
+        lines: ['Thank you. If its clearest sound is unusual for this area, this Listen may not show on the map.'],
         actions: [listenAgain],
       };
     case 'discarded':

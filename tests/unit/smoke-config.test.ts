@@ -12,7 +12,7 @@ const LOCAL = {
 
 function load(env: Partial<typeof LOCAL>) {
   Object.assign(process.env, LOCAL, env);
-  let config: { webServer?: { env?: Record<string, string> } } = {};
+  let config: { webServer?: { env?: Record<string, string>; reuseExistingServer?: boolean } } = {};
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- a fresh load each time
     config = require('../../playwright.config').default;
@@ -26,6 +26,8 @@ afterEach(() => {
 
 test('the build gets the local backend', () => {
   expect(load({}).webServer?.env).toMatchObject({ ...LOCAL, EXPO_PUBLIC_APP_ENV: 'local' });
+  // A server already running could have been built for another backend.
+  expect(load({}).webServer?.reuseExistingServer).toBe(false);
 });
 
 test.each([

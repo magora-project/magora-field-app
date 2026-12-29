@@ -283,8 +283,9 @@ describe('sending', () => {
     await open();
     const start = new Date().toISOString();
     await recording();
-    // The take's time is its start, not when it was sent.
+    // The take's time is its start, not a later tick or when it was sent.
     jest.setSystemTime(new Date('2026-12-29T14:03:00.000Z'));
+    await recording(179_000);
     await recorder({ machine: { state: 'stopped', elapsedMs: 180_000 } });
     await recorder({ uri: FILE });
     expect(title('Sending')).toBeTruthy();
@@ -422,6 +423,35 @@ describe('signing in', () => {
     mockAuthState = signedInAs(ME);
     await press('Try again');
     expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('a session change after the send does not send again', async () => {
+    await open();
+    await record();
+    // As an hourly token refresh does.
+    await signInAs(sessionOf('me'));
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('the Sign in button sends at once if the person turns out to be signed in', async () => {
+    mockAuthState = signedInAs(null);
+    await open();
+    await record();
+    mockAuthState = signedInAs(ME);
+    await press('Sign in');
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('the Sign in button does not open sign-in when the session cannot be read', async () => {
+    mockAuthState = signedInAs(null);
+    await open();
+    await record();
+    mockAuthState = { data: { session: null }, error: new Error('offline') };
+    await press('Sign in');
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    expect(button('Try again')).toBeEnabled();
   });
 
   test('a session that never answers ends in a retry', async () => {
@@ -686,6 +716,7 @@ describe('the result', () => {
     expect(spinner()).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Post to the map' })).toBeNull();
+    expect(button('Discard')).toBeEnabled();
     await press('Listen again');
     expect(button('Start listening')).toBeEnabled();
   });
@@ -718,6 +749,18 @@ describe('the result', () => {
     expect(mockData.fetchInsight).not.toHaveBeenCalled();
     await press('Discard');
     expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
+  });
+
+  test('an insight that comes late does not land on the next result', async () => {
+    const late = Promise.withResolvers<string | null>();
+    mockData.fetchInsight.mockReturnValueOnce(late.promise);
+    await open();
+    await record();
+    await press('Keep it private');
+    await record('file:///cache/take-2.m4a');
+    await act(async () => late.resolve('About the first take.'));
+    expect(title('1 voice at this spot')).toBeTruthy();
+    expect(screen.queryByText('About the first take.')).toBeNull();
   });
 
   test('shows the insight when it comes, and the result without waiting for it', async () => {
@@ -764,8 +807,11 @@ describe('posting', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/may be on the map/);
     expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
     expect(button('Listen again')).toBeEnabled();
-    await press('Post to the map');
-    expect(title('Posted')).toBeTruthy();
+    await press('Listen again');
+    // The next take starts clean.
+    await record('file:///cache/take-2.m4a');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Keep it private')).toBeEnabled();
   });
 
   test('signed out at the post, it offers sign-in and keeps the result', async () => {
@@ -782,6 +828,19 @@ describe('posting', () => {
     expect(button('Post to the map')).toBeEnabled();
   });
 
+  test('two taps before the screen changes post once', async () => {
+    mockData.publishListen.mockImplementation(pending);
+    await open();
+    await record();
+    const post = button('Post to the map');
+    await act(async () => {
+      // Both before any re-render, so only a guard set at once can stop the second.
+      post.props.onClick({ stopPropagation: () => {}, persist: () => {} });
+      post.props.onClick({ stopPropagation: () => {}, persist: () => {} });
+    });
+    expect(mockData.publishListen).toHaveBeenCalledTimes(1);
+  });
+
   test('a discard that fails keeps the result, and a repeat that finds nothing is done', async () => {
     mockData.discardListen
       .mockRejectedValueOnce(new ListenError('no-answer', 'slow'))
@@ -789,7 +848,7 @@ describe('posting', () => {
     await open();
     await record();
     await press('Discard');
-    expect(screen.getByRole('alert')).toHaveTextContent(/could not be discarded/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
     expect(title('1 voice at this spot')).toBeTruthy();
     await press('Discard');
     expect(title('Discarded')).toBeTruthy();
@@ -838,6 +897,17 @@ describe('screen readers', () => {
     while (node && !node.props.accessibilityLiveRegion) node = node.parent;
     expect(node?.props.accessibilityLiveRegion).toBe('polite');
   });
+});
+
+test('unmounted during a send, the file is kept until the send ends', async () => {
+  const send = Promise.withResolvers<void>();
+  mockData.sendListen.mockReturnValue(send.promise);
+  await open();
+  await record();
+  await screen.unmount();
+  expect(mockDeleted).toEqual([]);
+  await act(async () => send.reject(new TypeError('Network request failed')));
+  expect(mockDeleted).toEqual([FILE]);
 });
 
 test('leaving the app\'s Listen screen deletes a take nobody can send any more', async () => {
