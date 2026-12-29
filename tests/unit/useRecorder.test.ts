@@ -682,6 +682,35 @@ describe('ended by the phone', () => {
     expect(recorder.now).toMatchObject({ problem: null, machine: { state: 'recording' } });
   });
 
+  // A recorder in a bad state can throw from any call. That must not leave the
+  // microphone on, or block later takes.
+  test.each<[string, () => void]>([
+    ['its status', () => (mockNative.getStatus = () => { throw new Error('x'); })],
+    ['whether it is recording', () => Object.defineProperty(mockNative, 'isRecording', { get() { throw new Error('x'); } })],
+  ])('a recorder that cannot tell %s ends the take, judged by the clock', async (_name, breakIt) => {
+    const recorder = await recording(20 * SECOND);
+    breakIt();
+    await pass(3 * SECOND);
+    expect(recorder.now.machine.state).toBe('stopped');
+    expect(recorder.now.uri).not.toBeNull();
+    expect(mockCalls).toContain('stop');
+    expect(mockCalls.at(-1)).toBe('mode off');
+  });
+
+  test('an error while letting go still leaves recording mode and allows the next take', async () => {
+    const add = mockNative.addListener.bind(mockNative);
+    mockNative.addListener = (name, listener) => {
+      add(name, listener);
+      return { remove: () => { throw new Error('x'); } };
+    };
+    const recorder = await recording(20 * SECOND);
+    await recorder.stop();
+    expect(recorder.now.problem).toBe('take-lost');
+    expect(mockCalls.at(-1)).toBe('mode off');
+    await recorder.start();
+    expect(recorder.now.machine.state).toBe('recording');
+  });
+
   test('a short take that also fails to save is only too short', async () => {
     const recorder = await recording(5 * SECOND);
     mockNative.onStop = async () => mockNative.emit({ hasError: true });

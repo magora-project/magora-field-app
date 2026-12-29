@@ -146,8 +146,16 @@ function deleteAudio(uri: string | null | undefined): void {
 function finalLength({ recorder, startedAt }: Take): number {
   // 0 if the recorder already ended by itself. Ticks may have stalled long before
   // (Android stops JavaScript timers while the screen is locked), so use the clock.
-  const ms = recorder.getStatus().durationMillis || performance.now() - startedAt;
-  return Math.round(!recorder.isRecording && ms >= MAX_MS - LIMIT_SLACK_MS ? Math.max(ms, MAX_MS) : ms);
+  let native = 0;
+  let running = false;
+  try {
+    native = recorder.getStatus().durationMillis;
+    running = recorder.isRecording;
+  } catch {
+    // In a bad state. It must still be stopped, so the clock has to do.
+  }
+  const ms = native || performance.now() - startedAt;
+  return Math.round(!running && ms >= MAX_MS - LIMIT_SLACK_MS ? Math.max(ms, MAX_MS) : ms);
 }
 
 /**
@@ -238,7 +246,8 @@ export function useRecorder(): Recorder {
         setLevel(0);
       }
       microphone.released = (async () => {
-        const audio = await stopNative(take, event && length, !event);
+        // `released` must never reject: every later take waits for it.
+        const audio = await stopNative(take, event && length, !event).catch(() => null);
         if (keep && audio && mounted.current) {
           show({ uri: audio });
         } else {
@@ -272,11 +281,15 @@ export function useRecorder(): Recorder {
       show({ uri: null });
       send({ type: 'start' });
       take.poll = setInterval(() => {
-        // iOS pauses the recorder for a call, sends no event, and can resume it later.
-        if (!take.recorder.isRecording) return end(take, 'interrupt');
-        const { durationMillis, metering } = take.recorder.getStatus();
-        setLevel(toLevel(metering));
-        if (send({ type: 'tick', ms: durationMillis }) !== 'recording') end(take, 'stop');
+        try {
+          // iOS pauses the recorder for a call, sends no event, and can resume it later.
+          if (!take.recorder.isRecording) return end(take, 'interrupt');
+          const { durationMillis, metering } = take.recorder.getStatus();
+          setLevel(toLevel(metering));
+          if (send({ type: 'tick', ms: durationMillis }) !== 'recording') end(take, 'stop');
+        } catch {
+          end(take, 'interrupt');
+        }
       }, POLL_MS);
     },
     [end, send, show],
@@ -331,7 +344,7 @@ export function useRecorder(): Recorder {
         } catch {
           // Nothing more can be done.
         }
-        await stopNative(take);
+        await stopNative(take).catch(() => null);
       }
       deleteAudio(take.uri);
       await leaveRecordingMode();
