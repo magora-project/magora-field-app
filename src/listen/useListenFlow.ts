@@ -1,0 +1,317 @@
+// One Listen from the microphone to the map. Nothing here logs: a take's location, file
+// and account are private.
+import { File } from 'expo-file-system';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+
+import {
+  discardListen,
+  fetchInsight,
+  ListenError,
+  newListenId,
+  pollListen,
+  publishListen,
+  sendListen,
+  type Take as SentTake,
+} from '../data/listen';
+import { requireSession, useSession } from '../lib/auth';
+import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
+import { supabase } from '../lib/supabase';
+import { findSpot, type NoSpot, type Spot } from './findSpot';
+import type { Machine } from './recorderMachine';
+import { settleWithin } from './settleWithin';
+import { type RecorderProblem, useRecorder } from './useRecorder';
+
+const SESSION_LIMIT_MS = 15_000;
+const CHECK_AGAIN_MS = 30_000;
+const CHECK_LIMIT_MS = 10_000;
+
+export type Step =
+  | { at: 'ready'; problem: RecorderProblem | 'too-short' | null }
+  | { at: 'starting' }
+  | { at: 'recording'; elapsedMs: number; level: number }
+  | { at: 'saving' }
+  | { at: 'locating' }
+  | { at: 'needs-location'; why: NoSpot }
+  /** `wrongAccount`: signed in, but not with the account that recorded the take. */
+  | { at: 'needs-sign-in'; wrongAccount: boolean }
+  | { at: 'sending' }
+  | { at: 'send-failed'; why: 'no-audio' | 'connection' }
+  | { at: 'hearing' }
+  | { at: 'still-hearing' }
+  | { at: 'not-heard' }
+  /** `insight` is null until it comes, and stays null if there is none. */
+  | { at: 'result'; voices: HeardSpecies[]; insight: string | null }
+  | { at: 'posted' }
+  /** `unsure`: the server could not be asked whether an earlier send had worked. */
+  | { at: 'discarded'; unsure: boolean };
+
+/**
+ * Why a post or a discard did not go through.
+ * - `maybe-posted`: no answer to the post, so it may be public.
+ */
+export type ActionProblem = 'signed-out' | 'wrong-account' | 'maybe-posted' | 'not-discarded';
+
+/** The steps after the recorder's. */
+type Later = Exclude<Step, { at: 'ready' | 'starting' | 'recording' | 'saving' }>;
+
+type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> & {
+  /** Set once, from the first session after the take ended, so the take never changes account. */
+  userId?: string;
+  spot?: Spot;
+  /** A send has begun, so there may be a row on the server. */
+  tried?: boolean;
+  /** The row is on the server, and the file is gone. */
+  sent?: boolean;
+  /** `advance` is at work on it. */
+  busy?: boolean;
+};
+
+function deleteAudio(uri: string): void {
+  try {
+    if (Platform.OS === 'web') URL.revokeObjectURL(uri);
+    else new File(uri).delete();
+  } catch {
+    // Already gone.
+  }
+}
+
+const codeOf = (error: unknown) => (error instanceof ListenError ? error.code : null);
+
+/** The signed-in account, or null when signed out. Rejects when that cannot be told, for example offline. */
+async function accountNow(): Promise<string | null> {
+  const { data, error } = await settleWithin(SESSION_LIMIT_MS, supabase.auth.getSession());
+  if (error) throw error;
+  return data.session?.user.id ?? null;
+}
+
+/** What to show of everything the worker heard: each species once, surest first. */
+function voicesIn(species: HeardSpecies[] = []): HeardSpecies[] {
+  const shown = species
+    .filter((heard) => heard.confidence >= MIN_CONFIDENCE && !isHiddenSpecies(heard.common_name))
+    .sort((a, b) => b.confidence - a.confidence);
+  return shown.filter((heard, i) => shown.findIndex((other) => other.common_name === heard.common_name) === i);
+}
+
+/**
+ * Keep the component that calls this mounted from the start of a take until it is sent:
+ * the take lives only here, and unmounting discards it.
+ */
+export function useListenFlow() {
+  const recorder = useRecorder();
+  const { machine, uri, problem } = recorder;
+  const session = useSession();
+
+  const [starting, setStarting] = useState(false);
+  const [later, setLater] = useState<Later | null>(null);
+  const [acting, setActing] = useState<'posting' | 'discarding' | 'signing-in' | null>(null);
+  const [actionProblem, setActionProblem] = useState<ActionProblem | null>(null);
+  /** A post got no clear answer, so this Listen must not be called private any more. */
+  const [maybePublic, setMaybePublic] = useState(false);
+  /** The ended take, as the recorder describes it, that has been dealt with. */
+  const [settled, setSettled] = useState<Machine | null>(null);
+
+  const current = useRef<Take | null>(null);
+  const began = useRef<Pick<Take, 'detectedAt' | 'deviceInfo'> | null>(null);
+  const attempt = useRef(0);
+  // State updates too late to stop a second tap.
+  const inFlight = useRef(false);
+
+  /** Shows `next`, unless the person has moved on from this take. */
+  const show = useCallback((take: Take, next: Later) => {
+    if (current.current === take) setLater(next);
+  }, []);
+
+  /** Waits for the result of a sent take, for as long as its screen is open. */
+  const hear = useCallback(
+    async (take: Take) => {
+      show(take, { at: 'hearing' });
+      let heard = await pollListen(take.id);
+      while (heard.status === 'timeout' && current.current === take) {
+        show(take, { at: 'still-hearing' });
+        await new Promise((resolve) => setTimeout(resolve, CHECK_AGAIN_MS));
+        if (current.current !== take) return;
+        heard = await pollListen(take.id, { timeoutMs: CHECK_LIMIT_MS, everyMs: CHECK_LIMIT_MS });
+      }
+      if (heard.status !== 'complete') return show(take, { at: 'not-heard' });
+      const voices = voicesIn(heard.species);
+      show(take, { at: 'result', voices, insight: null });
+      if (!voices.length || current.current !== take) return;
+      const insight = await fetchInsight(take.id);
+      if (current.current === take) setLater((step) => (step?.at === 'result' ? { ...step, insight } : step));
+    },
+    [show],
+  );
+
+  /** Takes the take as far as it can go: its location, its account, the send, the result. */
+  const advance = useCallback(async () => {
+    const take = current.current;
+    if (!take || take.busy) return;
+    take.busy = true;
+    try {
+      if (!take.spot) {
+        show(take, { at: 'locating' });
+        const spot = await findSpot();
+        if (typeof spot === 'string') return show(take, { at: 'needs-location', why: spot });
+        take.spot = spot;
+      }
+      if (current.current !== take) return;
+      show(take, { at: 'sending' });
+      try {
+        const account = await accountNow();
+        if (current.current !== take) return;
+        if (!account) return show(take, { at: 'needs-sign-in', wrongAccount: false });
+        take.userId ??= account;
+        if (take.userId !== account) return show(take, { at: 'needs-sign-in', wrongAccount: true });
+        const { id, uri: file, ext, detectedAt, deviceInfo, userId, spot } = take;
+        take.tried = true;
+        await sendListen({ id, userId, uri: file, ext, ...spot, detectedAt, deviceInfo });
+      } catch (error) {
+        const code = codeOf(error);
+        if (code === 'signed-out' || code === 'wrong-account') {
+          return show(take, { at: 'needs-sign-in', wrongAccount: code === 'wrong-account' });
+        }
+        return show(take, { at: 'send-failed', why: code === 'no-audio' ? code : 'connection' });
+      }
+      take.sent = true;
+      deleteAudio(take.uri);
+    } finally {
+      take.busy = false;
+      // Unmounted meanwhile, so nothing can send it any more.
+      if (current.current !== take && !take.sent) deleteAudio(take.uri);
+    }
+    await hear(take);
+  }, [hear, show]);
+
+  // The take's time and time zone are those of its start.
+  useEffect(() => {
+    if (machine.state !== 'recording') return;
+    const now = new Date();
+    began.current = { detectedAt: now.toISOString(), deviceInfo: { tz_offset: now.getTimezoneOffset() } };
+  }, [machine.state]);
+
+  // The recorder says `stopped` a moment before the audio, or its loss, is known.
+  const ended = machine.state === 'stopped' && machine !== settled;
+  useEffect(() => {
+    if (!ended || !(uri || problem)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the recorder's news, once per take
+    setSettled(machine);
+    if (!uri || !began.current) return;
+    current.current = { id: newListenId(), uri, ext: Platform.OS === 'web' ? 'webm' : 'm4a', ...began.current };
+    advance();
+  }, [ended, uri, problem, machine, advance]);
+
+  // Goes on after sign-in. Only news of a session counts, so a refused one cannot loop.
+  const waitingFor = useRef<Later | null>(null);
+  useEffect(() => {
+    waitingFor.current = later;
+  }, [later]);
+  useEffect(() => {
+    const take = current.current;
+    if (!session || !take || waitingFor.current?.at !== 'needs-sign-in') return;
+    advance();
+  }, [session, advance]);
+
+  useEffect(
+    () => () => {
+      const take = current.current;
+      current.current = null;
+      // At work, `advance` may still be reading the file, and deletes it after.
+      if (take && !take.sent && !take.busy) deleteAudio(take.uri);
+    },
+    [],
+  );
+
+  const start = async () => {
+    if (starting) return;
+    const mine = ++attempt.current;
+    setStarting(true);
+    await recorder.start();
+    if (attempt.current === mine) setStarting(false);
+  };
+
+  const cancelStart = () => {
+    attempt.current++;
+    setStarting(false);
+    recorder.stop();
+  };
+
+  /** Back to Ready. The finished take, if it was sent, stays in the account as it is. */
+  const leave = () => {
+    current.current = null;
+    setLater(null);
+    setActionProblem(null);
+    setMaybePublic(false);
+  };
+
+  /** Runs one thing at a time. */
+  const act = async (name: NonNullable<typeof acting>, work: (take: Take) => Promise<void>) => {
+    const take = current.current;
+    if (!take || inFlight.current) return;
+    inFlight.current = true;
+    setActing(name);
+    setActionProblem(null);
+    await work(take);
+    inFlight.current = false;
+    setActing(null);
+  };
+
+  const post = () =>
+    act('posting', async (take) => {
+      try {
+        await publishListen(take.id);
+        show(take, { at: 'posted' });
+      } catch (error) {
+        const code = codeOf(error);
+        if (code === 'signed-out') return setActionProblem(code);
+        if (code === 'not-found') return setActionProblem('wrong-account');
+        setMaybePublic(true);
+        setActionProblem('maybe-posted');
+      }
+    });
+
+  const discard = () =>
+    act('discarding', async (take) => {
+      const done = (unsure = false) => {
+        show(take, { at: 'discarded', unsure });
+        current.current = null;
+        if (!take.sent) deleteAudio(take.uri);
+      };
+      if (!take.tried) return done();
+      try {
+        await discardListen(take.id);
+        done();
+      } catch (error) {
+        const code = codeOf(error);
+        // Nothing by that id: an earlier discard worked, or the send never did. Unless
+        // this is another account, which cannot see the row.
+        const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
+        if (code === 'not-found' && account === take.userId) return done();
+        // An unsent take must not be stuck here because the server cannot be asked.
+        if (!take.sent) return done(true);
+        if (code === 'signed-out') setActionProblem(code);
+        else setActionProblem(code === 'not-found' && account ? 'wrong-account' : 'not-discarded');
+      }
+    });
+
+  const signIn = () =>
+    act('signing-in', async (take) => {
+      const waiting = later?.at === 'needs-sign-in';
+      // Null from useSession does not prove the person is signed out, so ask first.
+      const account = await accountNow().catch(() => undefined);
+      if (current.current !== take) return;
+      if (account === undefined && waiting) return show(take, { at: 'send-failed', why: 'connection' });
+      if (!account || (take.userId && account !== take.userId)) return requireSession('/listen');
+      // Signed in after all. Not awaited: it goes on until the result.
+      if (waiting) advance();
+    });
+
+  let step: Step;
+  if (later) step = later;
+  else if (machine.state === 'recording') step = { at: 'recording', elapsedMs: machine.elapsedMs, level: recorder.level };
+  else if (starting) step = { at: 'starting' };
+  else if (ended && !problem) step = { at: 'saving' };
+  else step = { at: 'ready', problem: problem ?? (machine.state === 'discarded' ? 'too-short' : null) };
+
+  return { step, acting, actionProblem, maybePublic, start, cancelStart, stop: recorder.stop, retry: advance, signIn, post, discard, leave };
+}

@@ -1,0 +1,742 @@
+// The Listen screens in the app's own layouts, with the recorder, the backend calls and
+// the phone's location replaced. The real ones run in tests/smoke/listen.smoke.spec.ts.
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { AccessibilityInfo, AppState, Linking, Platform } from 'react-native';
+
+import RootLayout from '../../app/_layout';
+import TabsLayout from '../../app/(tabs)/_layout';
+import Listen from '../../app/(tabs)/listen';
+import SignIn from '../../app/sign-in';
+import config from '../../app.config';
+import { ListenError, type PollResult } from '../../src/data/listen';
+import type { Recorder } from '../../src/listen/useRecorder';
+
+type Heard = NonNullable<PollResult['species']>[number];
+type View = Pick<Recorder, 'machine' | 'level' | 'uri' | 'problem'>;
+
+const mockData = {
+  sendListen: jest.fn(),
+  pollListen: jest.fn(),
+  publishListen: jest.fn(),
+  discardListen: jest.fn(),
+  fetchInsight: jest.fn(),
+};
+let mockIds = 0;
+jest.mock('../../src/data/listen', () => {
+  const calls = Object.fromEntries(
+    ['sendListen', 'pollListen', 'publishListen', 'discardListen', 'fetchInsight'].map((name) => [
+      name,
+      (...args: unknown[]) => mockData[name as keyof typeof mockData](...args),
+    ]),
+  );
+  return { ...jest.requireActual('../../src/data/listen'), ...calls, newListenId: () => `listen-${++mockIds}` };
+});
+
+const READY: View = { machine: { state: 'ready', elapsedMs: 0 }, level: 0, uri: null, problem: null };
+let mockView: View;
+let mockSetView: (view: View) => void;
+const mockStart = jest.fn();
+const mockStop = jest.fn();
+jest.mock('../../src/listen/useRecorder', () => {
+  const { useState } = jest.requireActual('react');
+  return {
+    useRecorder: () => {
+      const [view, setView] = useState(mockView);
+      mockSetView = setView;
+      return { ...view, start: mockStart, stop: mockStop };
+    },
+  };
+});
+
+type Auth = { data: { session: unknown }; error: unknown };
+let mockAuthState: Auth;
+let mockListeners: ((event: string, session: unknown) => void)[] = [];
+const mockVerify = jest.fn();
+const mockGetSession = jest.fn();
+jest.mock('../../src/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      getSession: () => mockGetSession(),
+      signInWithOtp: async () => ({ error: null }),
+      verifyOtp: (...args: unknown[]) => mockVerify(...args),
+      onAuthStateChange: (listener: (event: string, session: unknown) => void) => {
+        mockListeners.push(listener);
+        listener('INITIAL_SESSION', mockAuthState.data.session);
+        return { data: { subscription: { unsubscribe: () => {} } } };
+      },
+    },
+  },
+}));
+
+const mockAskLocation = jest.fn();
+const mockPosition = jest.fn();
+jest.mock('expo-location', () => ({
+  Accuracy: { Balanced: 3 },
+  requestForegroundPermissionsAsync: () => mockAskLocation(),
+  getCurrentPositionAsync: (options: unknown) => mockPosition(options),
+}));
+
+const mockDeleted: string[] = [];
+jest.mock('expo-file-system', () => ({
+  File: class {
+    uri: string;
+    constructor(...[uri]: [string]) {
+      this.uri = uri;
+    }
+    delete() {
+      mockDeleted.push(this.uri);
+    }
+  },
+}));
+
+const sessionOf = (id: string) => ({ access_token: 'token', user: { id } });
+const ME = sessionOf('me');
+const signedInAs = (session: unknown): Auth => ({ data: { session }, error: null });
+const WREN: Heard = { common_name: 'Cactus Wren', scientific_name: 'Campylorhynchus brunneicapillus', confidence: 0.82 };
+const VERDIN: Heard = { common_name: 'Verdin', scientific_name: 'Auriparus flaviceps', confidence: 0.5 };
+const FILE = 'file:///cache/take-1.m4a';
+const SPOT = { coords: { latitude: 29.2512345, longitude: -103.2498765 } };
+const NEEDS_LOCATION = "Magora needs this spot's location to hear who's here.";
+const CONSENT = 'Post to the map? Your pin is rounded to about a block.';
+const STILL = "Still listening — we'll keep checking";
+
+const none = () => null;
+const routes = {
+  _layout: RootLayout,
+  '(tabs)/_layout': TabsLayout,
+  '(tabs)/today': none,
+  '(tabs)/map': none,
+  '(tabs)/listen': Listen,
+  '(tabs)/places': none,
+  '(tabs)/journal': none,
+  'sign-in': SignIn,
+};
+
+const flush = () => act(async () => {});
+const recorder = (change: Partial<View>) =>
+  act(async () => {
+    mockView = { ...mockView, ...change };
+    mockSetView(mockView);
+  });
+const recording = (elapsedMs = 0) => recorder({ machine: { state: 'recording', elapsedMs }, uri: null, problem: null });
+/** A 20 s take ends, and its audio arrives a moment later, as useRecorder does it. */
+async function record(uri = FILE) {
+  await recording();
+  await recording(20_000);
+  await recorder({ machine: { state: 'stopped', elapsedMs: 20_000 } });
+  await recorder({ uri });
+}
+const open = async () => {
+  await renderRouter(routes, { initialUrl: '/listen' });
+  await flush();
+};
+const button = (name: string) => screen.getByRole('button', { name });
+const press = async (name: string) => {
+  await fireEvent.press(button(name));
+  await flush();
+};
+const title = (name: string | RegExp) => screen.getByRole('header', { name });
+const spinner = () => screen.queryByRole('progressbar');
+const pending = () => new Promise<never>(() => {});
+const signInAs = (session: unknown) =>
+  act(async () => {
+    mockAuthState = signedInAs(session);
+    mockListeners.forEach((listener) => listener('SIGNED_IN', session));
+  });
+async function signInThroughTheScreen(session: unknown) {
+  mockVerify.mockImplementation(async () => {
+    await signInAs(session);
+    return { data: { session }, error: null };
+  });
+  await fireEvent.changeText(screen.getByLabelText('Email'), 'a@example.invalid');
+  await press('Send code');
+  await fireEvent.changeText(screen.getByLabelText('Code'), '123456');
+  await press('Sign in');
+}
+
+const platform = Platform.OS;
+const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => jest.spyOn(console, level));
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date('2026-12-29T14:00:00.000Z') });
+  mockView = READY;
+  mockIds = 0;
+  mockListeners = [];
+  mockDeleted.length = 0;
+  mockAuthState = signedInAs(ME);
+  mockGetSession.mockReset().mockImplementation(async () => mockAuthState);
+  mockVerify.mockReset();
+  mockStart.mockReset().mockResolvedValue(undefined);
+  mockStop.mockReset().mockResolvedValue(undefined);
+  mockAskLocation.mockReset().mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
+  mockPosition.mockReset().mockResolvedValue(SPOT);
+  mockData.sendListen.mockReset().mockResolvedValue(undefined);
+  mockData.pollListen.mockReset().mockResolvedValue({ status: 'complete', species: [WREN] });
+  mockData.publishListen.mockReset().mockResolvedValue(undefined);
+  mockData.discardListen.mockReset().mockResolvedValue(undefined);
+  mockData.fetchInsight.mockReset().mockResolvedValue(null);
+  logs.forEach((spy) => spy.mockClear());
+});
+
+afterEach(() => {
+  Platform.OS = platform;
+  // A location, a file path and a token are private, so the flow logs nothing.
+  const written = logs.flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n');
+  expect(written).not.toMatch(/29\.25|103\.24|file:|blob:|token/);
+  jest.useRealTimers();
+});
+
+describe('recording', () => {
+  test('opening Listen asks for nothing: no microphone, location or account', async () => {
+    mockAuthState = signedInAs(null);
+    await open();
+    expect(title('Listen')).toBeTruthy();
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(mockAskLocation).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Email')).toBeNull();
+  });
+
+  test('start shows it is starting, takes one tap, and can be cancelled', async () => {
+    mockStart.mockImplementation(pending);
+    await open();
+    await fireEvent.press(button('Start listening'));
+    expect(button('Starting…')).toBeDisabled();
+    await fireEvent.press(button('Starting…'));
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    await press('Cancel');
+    expect(mockStop).toHaveBeenCalledTimes(1);
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('a start cancelled after a lost take goes back to Ready, not to saving', async () => {
+    await open();
+    await recording(20_000);
+    await recorder({ machine: { state: 'stopped', elapsedMs: 20_000 } });
+    expect(spinner()).toBeTruthy();
+    await recorder({ problem: 'take-lost' });
+    expect(spinner()).toBeNull();
+    // The next start clears the problem, and a cancelled one leaves nothing else.
+    await recorder({ problem: null });
+    expect(spinner()).toBeNull();
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('recording shows the time and stops', async () => {
+    await open();
+    await recording(65_400);
+    expect(title('Listening')).toBeTruthy();
+    expect(screen.getByText('1:05')).toBeTruthy();
+    await press('Stop');
+    expect(mockStop).toHaveBeenCalledTimes(1);
+    expect(mockAskLocation).not.toHaveBeenCalled();
+  });
+
+  test('it says a stop before 15 s keeps nothing, and why a short take was not kept', async () => {
+    await open();
+    await recording(5_000);
+    expect(screen.getByText(/Before 15 seconds/)).toBeTruthy();
+    await recording(15_000);
+    expect(screen.queryByText(/Before 15 seconds/)).toBeNull();
+    await recorder({ machine: { state: 'discarded', elapsedMs: 5_000, reason: 'too-short' } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/under 15 seconds.*not kept/);
+    expect(button('Start listening')).toBeEnabled();
+    expect(mockAskLocation).not.toHaveBeenCalled();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['permission-denied', /needs the microphone/],
+    ['permission-blocked', /Settings/],
+    ['start-failed', /could not start/],
+    ['take-lost', /could not be saved/],
+  ] as const)('%s says what to do, and listening can start again', async (problem, message) => {
+    await open();
+    await recorder({ problem });
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('a blocked microphone opens Settings on a phone, and never on web', async () => {
+    const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    await open();
+    await recorder({ problem: 'permission-blocked' });
+    await press('Open Settings');
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    Platform.OS = 'web';
+    await recorder({ problem: 'permission-blocked' });
+    expect(screen.queryByRole('button', { name: 'Open Settings' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/browser/);
+  });
+});
+
+describe('sending', () => {
+  test('a take is sent once, with where and when it was recorded, and its file is then deleted', async () => {
+    const send = Promise.withResolvers<void>();
+    mockData.sendListen.mockReturnValue(send.promise);
+    await open();
+    await recording();
+    // The take's time is its start, not when it was sent.
+    jest.setSystemTime(new Date('2026-12-29T14:03:00.000Z'));
+    await recorder({ machine: { state: 'stopped', elapsedMs: 180_000 } });
+    await recorder({ uri: FILE });
+    expect(title('Sending')).toBeTruthy();
+    expect(mockData.sendListen.mock.calls).toEqual([
+      [
+        {
+          id: 'listen-1',
+          userId: 'me',
+          uri: FILE,
+          ext: 'm4a',
+          lat: 29.2512345,
+          lon: -103.2498765,
+          detectedAt: '2026-12-29T14:00:00.000Z',
+          deviceInfo: { tz_offset: new Date().getTimezoneOffset() },
+        },
+      ],
+    ]);
+    expect(mockDeleted).toEqual([]);
+    expect(mockData.pollListen).not.toHaveBeenCalled();
+    await act(async () => send.resolve());
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('web takes are webm', async () => {
+    Platform.OS = 'web';
+    const revoke = jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    await open();
+    await record('blob:take');
+    expect(mockData.sendListen.mock.calls[0][0]).toMatchObject({ uri: 'blob:take', ext: 'webm' });
+    expect(revoke).toHaveBeenCalledWith('blob:take');
+  });
+
+  test('a failed send keeps the take, and a retry sends the same one', async () => {
+    mockData.sendListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be sent/);
+    expect(spinner()).toBeNull();
+    expect(mockDeleted).toEqual([]);
+    await press('Try again');
+    const [first, second] = mockData.sendListen.mock.calls;
+    expect(second).toEqual(first);
+    // The spot is where it was recorded, so it is not looked up again.
+    expect(mockPosition).toHaveBeenCalledTimes(1);
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('a recording that is gone offers no retry', async () => {
+    mockData.sendListen.mockRejectedValue(new ListenError('no-audio', 'gone'));
+    await open();
+    await record();
+    expect(screen.getByRole('alert')).toHaveTextContent(/recording is empty or missing/);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('discarding after a failed send also removes a row that did get through', async () => {
+    mockData.sendListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockData.discardListen.mockRejectedValue(new ListenError('not-found', 'none'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.queryByText(/may still be in your account/)).toBeNull();
+  });
+
+  test('offline, a failed send can still be discarded, and it says what is not known', async () => {
+    mockData.sendListen.mockRejectedValue(new TypeError('Network request failed'));
+    mockData.discardListen.mockRejectedValue(new TypeError('Network request failed'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(mockDeleted).toEqual([FILE]);
+    expect(screen.getByText(/may still be in your account/)).toBeTruthy();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('a second take after a finished one is a new Listen', async () => {
+    await open();
+    await record();
+    await press('Keep it private');
+    expect(title('Listen')).toBeTruthy();
+    await record('file:///cache/take-2.m4a');
+    expect(mockData.sendListen.mock.calls.map(([take]) => [take.id, take.uri])).toEqual([
+      ['listen-1', FILE],
+      ['listen-2', 'file:///cache/take-2.m4a'],
+    ]);
+  });
+});
+
+describe('signing in', () => {
+  // Review Focus 4.
+  test('signed-out record survives sign-in', async () => {
+    mockAuthState = signedInAs(null);
+    await open();
+    await record();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+    await press('Sign in');
+    expect(screen.getByLabelText('Email')).toBeTruthy();
+    await signInThroughTheScreen(ME);
+    expect(mockData.sendListen.mock.calls).toEqual([
+      [expect.objectContaining({ id: 'listen-1', uri: FILE, userId: 'me', detectedAt: '2026-12-29T14:00:00.000Z' })],
+    ]);
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('coming back without signing in keeps the take', async () => {
+    mockAuthState = signedInAs(null);
+    await open();
+    await record();
+    await press('Sign in');
+    await fireEvent.press(screen.getByRole('link', { name: 'Not now' }));
+    await flush();
+    expect(title("Sign in to hear who's here")).toBeTruthy();
+    expect(mockDeleted).toEqual([]);
+    await press('Discard');
+    expect(mockDeleted).toEqual([FILE]);
+    // Nothing was sent, so there is nothing to delete on the server.
+    expect(mockData.discardListen).not.toHaveBeenCalled();
+  });
+
+  test('a session that cannot be read is not taken for signed out', async () => {
+    await open();
+    mockAuthState = { data: { session: null }, error: new Error('offline') };
+    await record();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be sent/);
+    mockAuthState = signedInAs(ME);
+    await press('Try again');
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('a session that never answers ends in a retry', async () => {
+    mockGetSession.mockImplementation(pending);
+    await open();
+    await record();
+    expect(spinner()).toBeTruthy();
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(spinner()).toBeNull();
+    expect(button('Try again')).toBeEnabled();
+  });
+
+  test('a take never moves to another account', async () => {
+    mockData.sendListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
+    await open();
+    await record();
+    expect(mockData.sendListen.mock.calls[0][0].userId).toBe('me');
+    await signInAs(sessionOf('someone-else'));
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    await press('Sign in');
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    await signInThroughTheScreen(sessionOf('someone-else'));
+    expect(screen.getByRole('alert')).toHaveTextContent(/another account/);
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    await signInAs(ME);
+    expect(mockData.sendListen).toHaveBeenCalledTimes(2);
+    expect(mockData.sendListen.mock.calls[1][0].userId).toBe('me');
+  });
+
+  test('wrong-account from the data module asks for the other account', async () => {
+    mockData.sendListen.mockRejectedValue(new ListenError('wrong-account', 'not yours'));
+    await open();
+    await record();
+    expect(screen.getByRole('alert')).toHaveTextContent(/another account/);
+    expect(button('Sign in')).toBeEnabled();
+  });
+});
+
+describe('location', () => {
+  // Review Focus 5.
+  test('location denied never sends', async () => {
+    mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+    await open();
+    await record();
+    expect(screen.getByText(NEEDS_LOCATION)).toBeTruthy();
+    expect(mockPosition).not.toHaveBeenCalled();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+    await press('Allow location');
+    expect(mockAskLocation).toHaveBeenCalledTimes(2);
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+    mockAskLocation.mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
+    await press('Allow location');
+    expect(mockData.sendListen.mock.calls).toEqual([[expect.objectContaining({ id: 'listen-1', uri: FILE })]]);
+  });
+
+  test('a take waiting for its location can be discarded', async () => {
+    mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+    await open();
+    await record();
+    await press('Discard');
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+    expect(mockData.discardListen).not.toHaveBeenCalled();
+  });
+
+  test('denied for good opens Settings', async () => {
+    const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+    openSettings.mockClear();
+    mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: false });
+    await open();
+    await record();
+    expect(screen.getByText(NEEDS_LOCATION)).toBeTruthy();
+    await press('Open Settings');
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    expect(button('Allow location')).toBeEnabled();
+  });
+
+  test.each([
+    ['never arrives', pending],
+    ['fails', async () => Promise.reject(new Error('unavailable'))],
+    ['is not a place', async () => ({ coords: { latitude: NaN, longitude: 0 } })],
+  ])('a location that %s is never sent, and can be tried again', async (_case, position) => {
+    mockPosition.mockImplementation(position);
+    await open();
+    await record();
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(spinner()).toBeNull();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+    mockPosition.mockImplementation(async () => SPOT);
+    await press('Try again');
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('a discard while the location is still being found is final', async () => {
+    const position = Promise.withResolvers<typeof SPOT>();
+    mockPosition.mockReturnValue(position.promise);
+    await open();
+    await record();
+    await press('Discard');
+    await act(async () => position.resolve(SPOT));
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockData.sendListen).not.toHaveBeenCalled();
+  });
+
+  test('a cached position from somewhere else is not accepted', async () => {
+    await open();
+    await record();
+    // expo-location's web version otherwise takes one of any age.
+    expect(mockPosition).toHaveBeenCalledWith(expect.objectContaining({ maximumAge: 0 }));
+  });
+
+  test('a take that ends with the app in the background waits to ask', async () => {
+    const state = Object.getOwnPropertyDescriptor(AppState, 'currentState')!;
+    const listen = jest.spyOn(AppState, 'addEventListener');
+    try {
+      await open();
+      Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+      await record();
+      expect(mockAskLocation).not.toHaveBeenCalled();
+      const changed = listen.mock.calls.filter(([event]) => event === 'change').at(-1)![1] as (next: string) => void;
+      await act(async () => changed('active'));
+      expect(mockAskLocation).toHaveBeenCalledTimes(1);
+      expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(AppState, 'currentState', state);
+    }
+  });
+
+  test('the phone asks for location only while the app is in use', () => {
+    const plugin = config.plugins!.find((entry) => entry[0] === 'expo-location') as [string, Record<string, unknown>];
+    expect(plugin[1]).toEqual({
+      locationWhenInUsePermission: expect.stringMatching(/hear who/),
+      locationAlwaysPermission: false,
+      locationAlwaysAndWhenInUsePermission: false,
+      locationFullAccuracyPermission: false,
+      motionUsagePermission: false,
+    });
+  });
+});
+
+describe('the result', () => {
+  // Review Focus 3.
+  test('timeout shows the keep-checking copy', async () => {
+    mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' }).mockResolvedValueOnce({ status: 'timeout' });
+    await open();
+    await record();
+    expect(title(STILL)).toBeTruthy();
+    expect(spinner()).toBeNull();
+    expect(mockData.pollListen).toHaveBeenCalledTimes(1);
+    // It does keep checking.
+    await act(() => jest.advanceTimersByTimeAsync(30_000));
+    expect(mockData.pollListen).toHaveBeenCalledTimes(2);
+    expect(title(STILL)).toBeTruthy();
+    await act(() => jest.advanceTimersByTimeAsync(30_000));
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('the way back from a timeout stops the checking', async () => {
+    mockData.pollListen.mockResolvedValue({ status: 'timeout' });
+    await open();
+    await record();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+    await act(() => jest.advanceTimersByTimeAsync(300_000));
+    expect(mockData.pollListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('failed shows a message without a spinner', async () => {
+    mockData.pollListen.mockResolvedValue({ status: 'failed' });
+    await open();
+    await record();
+    expect(title('We could not hear this one')).toBeTruthy();
+    expect(spinner()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Post to the map' })).toBeNull();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('counts each confident, shown species once', async () => {
+    mockData.pollListen.mockResolvedValue({
+      status: 'complete',
+      species: [
+        VERDIN,
+        WREN,
+        { ...VERDIN, confidence: 0.4 },
+        { common_name: 'House Finch', scientific_name: 'Haemorhous mexicanus', confidence: 0.29 },
+        { common_name: 'Human vocal', scientific_name: 'Human vocal', confidence: 0.9 },
+      ],
+    });
+    await open();
+    await record();
+    expect(title('2 voices at this spot')).toBeTruthy();
+    expect(screen.getAllByText(/^(Cactus Wren|Verdin)$/).map((name) => name.props.children)).toEqual(['Cactus Wren', 'Verdin']);
+    expect(screen.queryByText('House Finch')).toBeNull();
+    expect(screen.queryByText('Human vocal')).toBeNull();
+  });
+
+  test('with no voices there is nothing to post', async () => {
+    mockData.pollListen.mockResolvedValue({ status: 'complete', species: [{ ...WREN, confidence: 0.1 }] });
+    await open();
+    await record();
+    expect(title('No voices we could name at this spot')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Post to the map' })).toBeNull();
+    expect(mockData.fetchInsight).not.toHaveBeenCalled();
+    await press('Discard');
+    expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
+  });
+
+  test('shows the insight when it comes, and the result without waiting for it', async () => {
+    const insight = Promise.withResolvers<string | null>();
+    mockData.fetchInsight.mockReturnValue(insight.promise);
+    await open();
+    await record();
+    expect(title('1 voice at this spot')).toBeTruthy();
+    await act(async () => insight.resolve('The wash is busy this morning.'));
+    expect(screen.getByText('The wash is busy this morning.')).toBeTruthy();
+    expect(mockData.fetchInsight).toHaveBeenCalledWith('listen-1');
+  });
+});
+
+describe('posting', () => {
+  test('nothing is posted until the tap, and the consent line says what is public', async () => {
+    await open();
+    await record();
+    expect(screen.getByText(CONSENT)).toBeTruthy();
+    expect(screen.getByText(/when.*handle.*public too.*recording is not/)).toBeTruthy();
+    expect(mockData.publishListen).not.toHaveBeenCalled();
+    await press('Post to the map');
+    expect(mockData.publishListen.mock.calls).toEqual([['listen-1']]);
+    expect(title('Posted')).toBeTruthy();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('one tap at a time: posting locks post and discard', async () => {
+    mockData.publishListen.mockImplementation(pending);
+    await open();
+    await record();
+    await press('Post to the map');
+    expect(button('Posting…')).toBeDisabled();
+    expect(button('Discard')).toBeDisabled();
+    expect(button('Keep it private')).toBeDisabled();
+  });
+
+  test('a post that may have worked is never called private', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Post to the map');
+    expect(screen.getByRole('alert')).toHaveTextContent(/may be on the map/);
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+    expect(button('Listen again')).toBeEnabled();
+    await press('Post to the map');
+    expect(title('Posted')).toBeTruthy();
+  });
+
+  test('signed out at the post, it offers sign-in and keeps the result', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
+    await open();
+    await record();
+    await press('Post to the map');
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed out/);
+    mockAuthState = signedInAs(null);
+    await press('Sign in');
+    await signInThroughTheScreen(ME);
+    // Signing in is not consent to post.
+    expect(mockData.publishListen).toHaveBeenCalledTimes(1);
+    expect(button('Post to the map')).toBeEnabled();
+  });
+
+  test('a discard that fails keeps the result, and a repeat that finds nothing is done', async () => {
+    mockData.discardListen
+      .mockRejectedValueOnce(new ListenError('no-answer', 'slow'))
+      .mockRejectedValueOnce(new ListenError('not-found', 'gone'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be discarded/);
+    expect(title('1 voice at this spot')).toBeTruthy();
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('not found on another account is not a discard', async () => {
+    mockData.discardListen.mockRejectedValue(new ListenError('not-found', 'not yours'));
+    await open();
+    await record();
+    mockAuthState = signedInAs(sessionOf('someone-else'));
+    await press('Discard');
+    expect(screen.getByRole('alert')).toHaveTextContent(/another account/);
+    expect(screen.queryByRole('header', { name: 'Discarded' })).toBeNull();
+  });
+});
+
+describe('screen readers', () => {
+  test('each new state is announced on iOS, but not each second of the recording', async () => {
+    Platform.OS = 'ios';
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    await open();
+    announce.mockClear();
+    await recording(1_000);
+    await recording(2_000);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenLastCalledWith(expect.stringMatching(/^Listening/));
+    await recorder({ machine: { state: 'stopped', elapsedMs: 20_000 } });
+    await recorder({ uri: FILE });
+    expect(announce).toHaveBeenLastCalledWith(expect.stringMatching(/^1 voice at this spot/));
+  });
+
+  test('elsewhere the text is a live region', async () => {
+    await open();
+    await record();
+    let node = title('1 voice at this spot').parent;
+    while (node && !node.props.accessibilityLiveRegion) node = node.parent;
+    expect(node?.props.accessibilityLiveRegion).toBe('polite');
+  });
+});
+
+test('leaving the app\'s Listen screen deletes a take nobody can send any more', async () => {
+  mockAskLocation.mockResolvedValue({ status: 'denied', granted: false, canAskAgain: true });
+  await open();
+  await record();
+  await screen.unmount();
+  expect(mockDeleted).toEqual([FILE]);
+});
