@@ -301,6 +301,9 @@ export function useListenFlow() {
       try {
         await publishListen(take.id);
         show(take, { at: 'posted' });
+        // The portal keeps an insight only for a posted Listen, so the one shown before was
+        // a preview. This one is stored and public. It never rejects.
+        void fetchInsight(take.id);
       } catch (error) {
         const code = codeOf(error);
         if (code === 'signed-out') return setActionProblem(code);

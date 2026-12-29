@@ -847,6 +847,20 @@ describe('posting', () => {
     expect(button('Start listening')).toBeEnabled();
   });
 
+  test('the insight is asked for again after the post, which is when the portal keeps it', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    expect(mockData.fetchInsight).toHaveBeenCalledTimes(1);
+    await press('Post to the map');
+    expect(mockData.fetchInsight).toHaveBeenCalledTimes(1);
+    // The post does not wait for it.
+    mockData.fetchInsight.mockImplementation(pending);
+    await press('Post to the map');
+    expect(title('Posted')).toBeTruthy();
+    expect(mockData.fetchInsight.mock.calls).toEqual([['listen-1'], ['listen-1']]);
+  });
+
   test('one tap at a time: posting locks post and discard', async () => {
     mockData.publishListen.mockImplementation(pending);
     await open();
