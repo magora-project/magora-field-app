@@ -11,9 +11,11 @@ import { supabase } from '../lib/supabase';
 
 const BUCKET = 'temp-audio';
 const MIME = { m4a: 'audio/mp4', webm: 'audio/webm' };
-// One stalled request must not use up a whole poll, or hold the insight forever.
+// Expo's native `fetch` never times out, so a dropped connection would hang.
 const READ_LIMIT_MS = 10_000;
-const INSIGHT_LIMIT_MS = 30_000;
+const CALL_LIMIT_MS = 30_000;
+// Long: a five-minute take over a weak signal.
+const UPLOAD_LIMIT_MS = 300_000;
 
 export type AudioExt = keyof typeof MIME;
 
@@ -34,16 +36,18 @@ export type NewListen = {
 
 export type Take = Omit<NewListen, 'audioPath'> & { uri: string; ext: AudioExt };
 
+/** `species` is everything the worker heard: filter by MIN_CONFIDENCE and isHiddenSpecies before showing it. */
 export type PollResult = { status: 'complete' | 'failed' | 'timeout'; species?: HeardSpecies[] };
 
 /**
  * - `signed-out`: there is no session. Sign in, then call again.
  * - `wrong-account`: another account recorded this take, so this one may not send it.
- * - `no-audio`: the recording is empty.
+ * - `no-audio`: the recording is empty or gone, so a retry cannot help.
+ * - `no-answer`: the server took too long. The call may have worked; it is safe to repeat.
  * - `not-found`: the signed-in account has no such Listen, so nothing changed. After
  *   a discard whose reply was lost, a second discard gives this too.
  */
-export type ListenErrorCode = 'signed-out' | 'wrong-account' | 'no-audio' | 'not-found';
+export type ListenErrorCode = 'signed-out' | 'wrong-account' | 'no-audio' | 'no-answer' | 'not-found';
 
 export class ListenError extends Error {
   name = 'ListenError';
@@ -57,6 +61,23 @@ export class ListenError extends Error {
 
 export function newListenId(): string {
   return uuid.v4();
+}
+
+/** Runs `request`, and throws `no-answer` if it has not finished after `ms`. */
+async function within<T>(ms: number, request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new ListenError('no-answer', 'The server took too long to answer'));
+      controller.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([request(controller.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function requireOwnSession(): Promise<Session> {
@@ -77,10 +98,10 @@ async function audioForm(filename: string, uri: string, ext: AudioExt): Promise<
   } else {
     // Not React Native's `{ uri }` part: Expo's `fetch` throws on one.
     const file = new File(uri);
-    size = file.size;
+    size = file.exists ? file.size : 0;
     form.append('file', file);
   }
-  if (!size) throw new ListenError('no-audio', 'The recording is empty');
+  if (!size) throw new ListenError('no-audio', 'The recording is empty or missing');
   form.append('bucket', BUCKET);
   form.append('filename', filename);
   return form;
@@ -92,7 +113,11 @@ async function audioForm(filename: string, uri: string, ext: AudioExt): Promise<
  * refused; the check and the upload use one session, so an account switch cannot
  * fall between them.
  */
-export async function uploadAudio(id: string, uri: string, ext: AudioExt, userId?: string): Promise<string> {
+export function uploadAudio(id: string, uri: string, ext: AudioExt, userId?: string): Promise<string> {
+  return within(UPLOAD_LIMIT_MS, (signal) => upload(signal, id, uri, ext, userId));
+}
+
+async function upload(signal: AbortSignal, id: string, uri: string, ext: AudioExt, userId?: string): Promise<string> {
   const session = await requireOwnSession();
   if (userId !== undefined && session.user.id !== userId) {
     throw new ListenError('wrong-account', 'This Listen was recorded with another account');
@@ -102,6 +127,7 @@ export async function uploadAudio(id: string, uri: string, ext: AudioExt, userId
     method: 'POST',
     headers: { Authorization: `Bearer ${session.access_token}` },
     body,
+    signal,
   });
   const answer = (await res.json().catch(() => null)) as { path?: string; error?: string } | null;
   if (!res.ok || !answer?.path) throw new Error(answer?.error ?? `Upload failed (${res.status})`);
@@ -109,19 +135,28 @@ export async function uploadAudio(id: string, uri: string, ext: AudioExt, userId
 }
 
 /** Makes the pending Listen. A repeat with the same id leaves the first row as it is. */
-export async function createListen(input: NewListen): Promise<void> {
-  const { error } = await supabase.from('mobile_detections').insert({
-    id: input.id,
-    user_id: input.userId,
-    lat: input.lat,
-    lon: input.lon,
-    status: 'pending',
-    published: false,
-    audio_path: input.audioPath,
-    detected_at: input.detectedAt,
-    device_info: input.deviceInfo,
-    synced_at: new Date().toISOString(),
-  });
+export function createListen(input: NewListen): Promise<void> {
+  return within(CALL_LIMIT_MS, (signal) => insertListen(signal, input));
+}
+
+async function insertListen(signal: AbortSignal, input: NewListen): Promise<void> {
+  const { error, status } = await supabase
+    .from('mobile_detections')
+    .insert({
+      id: input.id,
+      user_id: input.userId,
+      lat: input.lat,
+      lon: input.lon,
+      status: 'pending',
+      published: false,
+      audio_path: input.audioPath,
+      detected_at: input.detectedAt,
+      device_info: input.deviceInfo,
+      synced_at: new Date().toISOString(),
+    })
+    .abortSignal(signal);
+  // supabase-js reports a 404 with an empty body as a success.
+  if (!error && status !== 201) throw new Error(`The Listen was not saved (${status})`);
   if (!error) return;
   if (error.code !== '23505') throw error;
   // A unique violation. It is a retry only if this account already has the row:
@@ -131,6 +166,7 @@ export async function createListen(input: NewListen): Promise<void> {
     .select('id')
     .eq('id', input.id)
     .eq('user_id', input.userId)
+    .abortSignal(signal)
     .maybeSingle();
   if (existing.error) throw existing.error;
   if (!existing.data) throw error;
@@ -144,23 +180,6 @@ export async function sendListen(take: Take, deps = { uploadAudio, createListen 
   const { uri, ext, ...listen } = take;
   const audioPath = await deps.uploadAudio(take.id, uri, ext, take.userId);
   await deps.createListen({ ...listen, audioPath });
-}
-
-/** Runs `request`, giving up on it (undefined) after `ms`. */
-async function within<T>(ms: number, request: (signal: AbortSignal) => PromiseLike<T>): Promise<T | undefined> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(undefined);
-      controller.abort();
-    }, ms);
-  });
-  try {
-    return await Promise.race([request(controller.signal), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /**
@@ -195,14 +214,20 @@ function assertChanged({ data, error }: { data: unknown[] | null; error: Error |
 
 /** Posts the Listen to the public map. Resolves only if it was posted. */
 export async function publishListen(id: string): Promise<void> {
-  await requireOwnSession();
-  assertChanged(await supabase.from('mobile_detections').update({ published: true }).eq('id', id).select('id'));
+  await within(CALL_LIMIT_MS, async (signal) => {
+    await requireOwnSession();
+    assertChanged(
+      await supabase.from('mobile_detections').update({ published: true }).eq('id', id).select('id').abortSignal(signal),
+    );
+  });
 }
 
 /** Deletes the Listen. Resolves only if it was deleted. */
 export async function discardListen(id: string): Promise<void> {
-  await requireOwnSession();
-  assertChanged(await supabase.from('mobile_detections').delete().eq('id', id).select('id'));
+  await within(CALL_LIMIT_MS, async (signal) => {
+    await requireOwnSession();
+    assertChanged(await supabase.from('mobile_detections').delete().eq('id', id).select('id').abortSignal(signal));
+  });
 }
 
 async function requestInsight(id: string, signal: AbortSignal): Promise<string | null> {
@@ -243,6 +268,5 @@ async function requestInsight(id: string, signal: AbortSignal): Promise<string |
  * portal answers 401 during an Auth outage too, so do not sign anyone out on it.
  */
 export async function fetchInsight(id: string): Promise<string | null> {
-  const insight = await within(INSIGHT_LIMIT_MS, (signal) => requestInsight(id, signal)).catch(() => null);
-  return insight ?? null;
+  return within(CALL_LIMIT_MS, (signal) => requestInsight(id, signal)).catch(() => null);
 }

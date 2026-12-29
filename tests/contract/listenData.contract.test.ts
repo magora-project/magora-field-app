@@ -5,7 +5,7 @@
 // client, against the local stack and the fake worker (contract entries 2 to 6).
 //
 // It runs as the web build does: the take's `uri` is a `blob:` URL. The native
-// file upload is in tests/unit/listenUpload.test.ts.
+// file upload is in tests/unit/listen.test.ts.
 import { randomUUID } from 'crypto';
 import type { Session } from '@supabase/supabase-js';
 
@@ -319,6 +319,8 @@ describe('insight', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`${portalOrigin()}/api/insight`);
+    // The token must not follow a redirect off the portal.
+    expect(calls[0].init?.redirect).toBe('error');
     const body = JSON.parse(String(calls[0].init?.body));
     expect({ ...body, detected_at: new Date(body.detected_at).toISOString() }).toEqual({
       kind: 'mobile_detection',
