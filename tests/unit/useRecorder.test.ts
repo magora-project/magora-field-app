@@ -1,6 +1,6 @@
 // The recorder hook against a stand-in for expo-audio. The stand-in copies what
 // expo-audio 58.0.12's source does on iOS, Android and web; no phone is involved.
-import { act, renderHook } from '@testing-library/react-native';
+import { act, cleanup, renderHook } from '@testing-library/react-native';
 import type { AudioMode, RecordingStartOptions, RecordingStatus } from 'expo-audio';
 import { Platform } from 'react-native';
 
@@ -171,7 +171,10 @@ beforeEach(() => {
   revoke.mockClear();
   URL.revokeObjectURL = revoke;
 });
-afterEach(() => {
+afterEach(async () => {
+  // The next test's start waits for this one's take to let go.
+  await cleanup();
+  await jest.advanceTimersByTimeAsync(20 * SECOND);
   jest.restoreAllMocks();
   jest.useRealTimers();
 });
@@ -696,6 +699,22 @@ describe('unmounting', () => {
     expect(mockCalls.at(-1)).toBe('mode off');
     expect(mockFiles.size).toBe(0);
     expect(mockNative.listeners.size).toBe(0);
+  });
+
+  // The audio mode is the whole app's: leaving it late would pause or cut the new take.
+  test.each(['ios', 'android'] as const)('a new screen records only after the old one let go: %s', async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const old = await recording(20 * SECOND);
+    // Released at once, so no finished event reaches JavaScript.
+    mockNative.onStop = () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('x')), 200));
+    await old.unmount();
+    mockNative = new FakeRecorder();
+    mockCalls = [];
+    const next = await open();
+    await next.tap('start');
+    await pass(SECOND);
+    expect(mockCalls.filter((call) => call.startsWith('mode'))).toEqual(['mode off', 'mode on']);
+    expect(next.now.machine.state).toBe('recording');
   });
 
   test('while start is preparing records nothing', async () => {
