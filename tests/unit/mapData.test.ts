@@ -68,12 +68,19 @@ test('a read that never answers ends, and its request is dropped', async () => {
   expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
 });
 
+test('a read cancelled before it starts sends nothing', async () => {
+  const cancel = new AbortController();
+  cancel.abort();
+  await expect(listedNodes(cancel.signal)).rejects.toMatchObject({ problem: 'unreachable' });
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
 test('a cancelled read drops its request', async () => {
   mockFetch.mockReturnValue(new Promise(() => {}));
   const cancel = new AbortController();
   const read = expect(listedNodes(cancel.signal)).rejects.toMatchObject({ problem: 'unreachable' });
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve));
   cancel.abort();
   await read;
-  expect(mockFetch.mock.calls[0]?.[1].signal.aborted ?? true).toBe(true);
+  expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
 });

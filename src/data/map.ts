@@ -48,6 +48,7 @@ type Answer<T> = { data: T[] | null; error: unknown; status: number };
 
 /** Runs one read, and gives up on it when `cancel` aborts or it takes too long. */
 async function read<T>(cancel: AbortSignal | undefined, request: (signal: AbortSignal) => PromiseLike<Answer<T>>): Promise<T[]> {
+  if (cancel?.aborted) throw new MapError('unreachable');
   const controller = new AbortController();
   let giveUp = () => {};
   const gaveUp = new Promise<never>((_resolve, reject) => {
@@ -59,7 +60,6 @@ async function read<T>(cancel: AbortSignal | undefined, request: (signal: AbortS
   const timer = setTimeout(giveUp, READ_LIMIT_MS);
   cancel?.addEventListener('abort', giveUp);
   try {
-    if (cancel?.aborted) giveUp();
     const { data, error, status } = await Promise.race([request(controller.signal), gaveUp]);
     // supabase-js gives status 0 when `fetch` itself failed.
     if (error || !data) throw new MapError(status ? 'refused' : 'unreachable');
