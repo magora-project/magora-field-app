@@ -2,7 +2,11 @@ import type { Session } from '@supabase/supabase-js';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 
+import { isUuid } from './ids';
+import { settleWithin } from './settleWithin';
 import { supabase } from './supabase';
+
+const SESSION_LIMIT_MS = 15_000;
 
 export async function sendCode(email: string): Promise<void> {
   const { error } = await supabase.auth.signInWithOtp({ email });
@@ -31,6 +35,13 @@ export function useSession(): Session | null {
   return session;
 }
 
+/** The signed-in account, or null when signed out. Rejects when that cannot be told, for example offline. */
+export async function accountNow(): Promise<string | null> {
+  const { data, error } = await settleWithin(SESSION_LIMIT_MS, supabase.auth.getSession());
+  if (error) throw error;
+  return data.session?.user.id ?? null;
+}
+
 /**
  * Opens sign-in on top of the current screen, which stays mounted. `next` is the
  * screen to go to after (see SCREENS). The router decodes it twice, so its query
@@ -44,13 +55,17 @@ export function requireSession(next: string): void {
 const BASE = 'http://app.invalid';
 // The screens sign-in may go on to. Add a new one here, or it falls back to Today.
 const SCREENS = ['/today', '/map', '/listen', '/places', '/journal'];
+// A place, by a whole id and nothing else. Its query is dropped: the screen has none.
+const PLACE = /^\/place\/([^/]+)$/;
 
 /** `next` can come from a deep link: returns it only if it is one of the app's screens, else Today. */
 export function safeNext(next: string | string[] | undefined): string {
   if (typeof next === 'string' && next.startsWith('/')) {
     try {
       const { origin, pathname, search } = new URL(next, BASE);
-      if (origin === BASE && SCREENS.includes(pathname)) return pathname + search;
+      if (origin !== BASE) return '/today';
+      if (SCREENS.includes(pathname)) return pathname + search;
+      if (isUuid(pathname.match(PLACE)?.[1])) return pathname;
     } catch {
       // Not a path: go to Today.
     }

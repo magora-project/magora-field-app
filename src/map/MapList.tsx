@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
@@ -16,26 +17,47 @@ export const pinKey = ({ kind, at }: Pin) => `${kind} ${at.id}`;
 const place = (at: Node): Pin => ({ kind: 'place', at });
 const listen = (at: MapListen): Pin => ({ kind: 'listen', at });
 
-// Nothing here opens a place yet: app/place/[id].tsx is plan Task 15.
+const placeHref = (id: string) => ({ pathname: '/place/[id]' as const, params: { id } });
+
 function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin: Pin) => void }) {
   const colors = useColors();
+  const opens = !onShow && pin.kind === 'place';
   const body = (
     <>
-      <Text style={[styles.name, { color: colors.text }]}>{pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}</Text>
+      <Text style={[styles.name, { color: opens ? colors.link : colors.text }]}>{pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}</Text>
       <Text style={[styles.line, { color: colors.text }]}>{pin.kind === 'place' ? placeLine(pin.at) : listenLine(pin.at)}</Text>
     </>
   );
   const look = [styles.row, { backgroundColor: colors.surface, borderColor: chosen ? colors.live : colors.muted }];
-  if (!onShow) return <View style={look}>{body}</View>;
+  if (!onShow) {
+    // With no map to show it on, a place's row itself opens the place. A Listen has no page.
+    if (pin.kind === 'listen') return <View style={[look, styles.body]}>{body}</View>;
+    return (
+      <Link asChild href={placeHref(pin.at.id)}>
+        <Pressable accessibilityRole="link" style={StyleSheet.flatten([look, styles.body])}>
+          {body}
+        </Pressable>
+      </Link>
+    );
+  }
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityHint="Shows it on the map"
-      accessibilityState={{ selected: chosen }}
-      onPress={() => onShow(pin)}
-      style={look}>
-      {body}
-    </Pressable>
+    <View style={look}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Shows it on the map"
+        accessibilityState={{ selected: chosen }}
+        onPress={() => onShow(pin)}
+        style={[styles.body, styles.show]}>
+        {body}
+      </Pressable>
+      {pin.kind === 'place' ? (
+        <Link asChild href={placeHref(pin.at.id)}>
+          <Pressable accessibilityRole="link" accessibilityLabel={`Open ${pin.at.name}`} style={styles.open}>
+            <Text style={[styles.name, { color: colors.link }]}>Open</Text>
+          </Pressable>
+        </Link>
+      ) : null}
+    </View>
   );
 }
 
@@ -94,7 +116,10 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   content: { paddingHorizontal: 24, paddingBottom: 32, gap: 8 },
   heading: { fontFamily: fontFamily.body, fontSize: 16, fontWeight: '700', paddingTop: 16 },
-  row: { minHeight: 48, borderRadius: 8, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
+  row: { borderRadius: 8, borderWidth: 1, flexDirection: 'row' },
+  body: { minHeight: 48, flexDirection: 'column', paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
+  show: { flex: 1 },
+  open: { minWidth: 48, minHeight: 48, paddingHorizontal: 16, justifyContent: 'center' },
   name: { fontFamily: fontFamily.body, fontSize: 16, fontWeight: '700' },
   line: { fontFamily: fontFamily.body, fontSize: 16, lineHeight: 22 },
 });
