@@ -5,21 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '../components/Button';
 import { JOURNAL_LIMIT } from '../data/journal';
-import type { ReadProblem } from '../data/read';
 import { requireSession } from '../lib/auth';
 import { moveFocus } from '../lib/moveFocus';
 import { useAnnounce } from '../lib/useAnnounce';
 import { ago } from '../map/words';
+import { WHAT_TO_DO } from '../place/PlaceScreen';
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
 import { PostSheet } from './PostSheet';
 import { type JournalProblem, type OwnListen, useJournal } from './useJournal';
 import { canPost, stateLine, titleOf } from './words';
-
-const WHAT_TO_DO: Record<ReadProblem, string> = {
-  unreachable: 'Check your connection, then try again.',
-  refused: 'Magora had a problem. Try again in a while.',
-};
 
 const loadProblem = (problem: JournalProblem) =>
   problem === 'session-unread'
