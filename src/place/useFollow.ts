@@ -89,16 +89,18 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
     }
     const cancel = new AbortController();
     pending.current = cancel;
+    // The cleanup that aborts it runs a moment after another account is on the screen.
+    const stale = () => cancel.signal.aborted || now.current.viewer !== viewer;
     isFollowing(nodeId, viewer, cancel.signal).then(
       (is) => {
-        if (cancel.signal.aborted) return;
+        if (stale()) return;
         setFollowing(is);
         // It can have been changed elsewhere, so what was said about the last tap here may no longer hold.
         if (is) setStopped(false);
         setProblem((last) => (last?.what === (is ? 'not-followed' : 'not-unfollowed') ? null : last));
       },
       // What was known before stays, if anything was.
-      (error) => !cancel.signal.aborted && setUnread(problemOf(error)),
+      (error) => !stale() && setUnread(problemOf(error)),
     );
     return () => cancel.abort();
   }, [nodeId, viewer, turn]);
