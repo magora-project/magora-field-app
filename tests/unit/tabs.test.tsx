@@ -1,8 +1,13 @@
 import { fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 
-// No session: nothing here may ask for one.
+// Signed out: nothing here may need a session.
 jest.mock('../../src/lib/supabase', () => ({
-  supabase: { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }) } },
+  supabase: {
+    auth: {
+      getSession: async () => ({ data: { session: null }, error: null }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    },
+  },
 }));
 
 const tab = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}, tab, `) });

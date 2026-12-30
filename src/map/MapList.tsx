@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import type { Node } from '../data/map';
+import type { PlaceNode } from '../data/place';
 import { inBox } from '../lib/geo';
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
@@ -19,27 +20,45 @@ const listen = (at: MapListen): Pin => ({ kind: 'listen', at });
 
 const placeHref = (id: string) => ({ pathname: '/place/[id]' as const, params: { id } });
 
-function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin: Pin) => void }) {
+function PlaceWords({ place, opens }: { place: PlaceNode; opens: boolean }) {
   const colors = useColors();
-  const opens = !onShow && pin.kind === 'place';
-  const body = (
+  return (
     <>
-      <Text style={[styles.name, { color: opens ? colors.link : colors.text }]}>{pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}</Text>
-      <Text style={[styles.line, { color: colors.text }]}>{pin.kind === 'place' ? placeLine(pin.at) : listenLine(pin.at)}</Text>
+      <Text style={[styles.name, { color: opens ? colors.link : colors.text }]}>{place.name}</Text>
+      <Text style={[styles.line, { color: colors.text }]}>{placeLine(place)}</Text>
     </>
   );
-  const look = [styles.row, { backgroundColor: colors.surface, borderColor: chosen ? colors.live : colors.muted }];
-  if (!onShow) {
-    // With no map to show it on, a place's row itself opens the place. A Listen has no page.
-    if (pin.kind === 'listen') return <View style={[look, styles.body]}>{body}</View>;
-    return (
-      <Link asChild href={placeHref(pin.at.id)}>
-        <Pressable accessibilityRole="link" style={StyleSheet.flatten([look, styles.body])}>
-          {body}
-        </Pressable>
-      </Link>
+}
+
+/** A place in a list, as a row that opens its page. */
+export function PlaceLink({ place }: { place: PlaceNode }) {
+  const colors = useColors();
+  return (
+    <Link asChild href={placeHref(place.id)}>
+      <Pressable
+        accessibilityRole="link"
+        style={StyleSheet.flatten([styles.row, styles.body, { backgroundColor: colors.surface, borderColor: colors.muted }])}>
+        <PlaceWords place={place} opens />
+      </Pressable>
+    </Link>
+  );
+}
+
+function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin: Pin) => void }) {
+  const colors = useColors();
+  // With no map to show it on, a place's row itself opens the place. A Listen has no page.
+  if (!onShow && pin.kind === 'place') return <PlaceLink place={pin.at} />;
+  const body =
+    pin.kind === 'place' ? (
+      <PlaceWords place={pin.at} opens={false} />
+    ) : (
+      <>
+        <Text style={[styles.name, { color: colors.text }]}>{listenTitle(pin.at)}</Text>
+        <Text style={[styles.line, { color: colors.text }]}>{listenLine(pin.at)}</Text>
+      </>
     );
-  }
+  const look = [styles.row, { backgroundColor: colors.surface, borderColor: chosen ? colors.live : colors.muted }];
+  if (!onShow) return <View style={[look, styles.body]}>{body}</View>;
   return (
     <View style={look}>
       <Pressable

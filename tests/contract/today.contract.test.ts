@@ -9,7 +9,7 @@ import { claimHandle } from '../../src/data/listener';
 import { followPlace } from '../../src/data/place';
 import { type FeedItem, todayFeed } from '../../src/data/today';
 import { supabase } from '../../src/lib/supabase';
-import { resetListens, SEEDED_LISTEN_IDS, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from './stack';
+import { resetListens, SEEDED_LISTEN_IDS, seededAt, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from './stack';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'),
@@ -212,7 +212,9 @@ describe('signed out', () => {
   });
 
   test('an outing from the portal is in it once, by time, and so is a Listen older than the map shows', async () => {
-    const outing = await addSession(daysAgo(2.5), 2);
+    // Halfway between the second and the third, however long ago the stack was seeded.
+    const [second, third] = await Promise.all(SEEDED_LISTEN_IDS.slice(1, 3).map(seededAt));
+    const outing = await addSession(new Date((second + third) / 2).toISOString(), 2);
     const old = await addListen({ detected_at: daysAgo(400) });
     // Drafts, and what no one could name, are not.
     await addListen({ published: false });
