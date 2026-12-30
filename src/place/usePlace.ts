@@ -42,7 +42,12 @@ export function usePlace(id: string) {
     if (!turn) return;
     const cancel = new AbortController();
     placeNotice(id, cancel.signal).then(
-      (notice) => !cancel.signal.aborted && setAnswer({ turn, notice }),
+      (notice) => {
+        if (cancel.signal.aborted) return;
+        // Midnight can have passed between `reload` and the read.
+        setDay(today());
+        setAnswer({ turn, notice });
+      },
       (error) => {
         if (cancel.signal.aborted) return;
         const gone = error instanceof NoPlaceError;

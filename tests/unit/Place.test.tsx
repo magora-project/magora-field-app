@@ -286,6 +286,17 @@ describe('the day changes while the page is open', () => {
     expect(mockData.placeNotice.mock.calls[0][1].aborted).toBe(true);
   });
 
+  test('a read that starts just before midnight and counts the new day is shown at once', async () => {
+    jest.setSystemTime(new Date(2026, 11, 30, 23, 59, 59, 900));
+    mockData.placeNotice.mockImplementationOnce(async () => {
+      jest.setSystemTime(new Date(2026, 11, 31, 0, 0, 0, 100));
+      return notice();
+    });
+    await open();
+    expect(mockData.placeNotice).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('4 times')).toBeTruthy();
+  });
+
   test('when the new day cannot be read, today is not loaded rather than empty', async () => {
     await open();
     mockData.placeNotice.mockRejectedValue(new ReadError('unreachable'));
@@ -789,6 +800,22 @@ describe('claiming a handle', () => {
     await press(FOLLOW);
     expect(mockData.claimHandle).toHaveBeenCalledTimes(1);
     expect(screen.getByText(FOLLOWING)).toBeTruthy();
+  });
+
+  test('an error is about the handle that was sent, which cannot be typed over meanwhile', async () => {
+    const claim = deferred<unknown>();
+    mockData.claimHandle.mockReturnValue(claim.promise);
+    await openSheet();
+    await type('wren');
+    const submit = screen.getByLabelText('Handle').props.onSubmitEditing;
+    await act(async () => void submit());
+    await type('gull');
+    await act(async () => claim.reject(new ReadError('refused', '23505')));
+    await settle();
+    expect(inSheet().getByRole('alert')).toHaveTextContent('That handle is already taken. Try another.');
+    expect(screen.getByLabelText('Handle').props.value).toBe('wren');
+    await type('gull');
+    expect(screen.getByLabelText('Handle').props.value).toBe('gull');
   });
 
   test('two taps claim once, and the sheet cannot be left meanwhile', async () => {

@@ -1,7 +1,7 @@
 // Following one place, as whoever is signed in. Nothing here logs: accounts, handles and what
 // people follow are private.
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { claimHandle, type Listener, myListener } from '../data/listener';
 import { followPlace, isFollowing, unfollowPlace } from '../data/place';
@@ -52,7 +52,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
   }
 
   const now = useRef({ viewer, onScreen: false });
-  useEffect(() => {
+  // Not a passive effect: a claim of the last account could end before that ran, and show its handle to this one.
+  useLayoutEffect(() => {
     now.current.viewer = viewer;
   }, [viewer]);
   // State updates too late to stop a second tap.

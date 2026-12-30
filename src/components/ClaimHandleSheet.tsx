@@ -95,6 +95,8 @@ export function ClaimHandleSheet({ onClaim, onClose, busy }: Props) {
                 accessibilityHint="3 to 24 lowercase letters, numbers, or underscores"
                 value={typed}
                 onChangeText={(next) => {
+                  // What is being sent stays, so that an error is about what is shown. Not `editable`, which would lose the focus.
+                  if (busy) return;
                   setTyped(next);
                   setMessage('');
                 }}
