@@ -9,7 +9,7 @@ type Props = {
   label: string;
   onPress: () => void;
   disabled?: boolean;
-  /** Looks and reads as disabled, but keeps the focus and still calls `onPress`, which must refuse. */
+  /** Looks disabled, but keeps the focus and still calls `onPress`, which must refuse. A browser reads it as busy. */
   waiting?: boolean;
   /** The main one of its screen. */
   primary?: boolean;
@@ -22,6 +22,8 @@ export function Button({ ref, label, onPress, disabled, waiting, primary }: Prop
       ref={ref}
       accessibilityRole="button"
       aria-disabled={disabled || waiting}
+      // react-native-web takes aria-disabled from `disabled` alone, and that would lose the focus.
+      aria-busy={waiting}
       disabled={disabled}
       onPress={onPress}
       style={[

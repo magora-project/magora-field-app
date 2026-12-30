@@ -29,6 +29,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
   const viewer = useSession()?.user.id ?? null;
   /** Null until it is known, and again when it no longer is. Only for `viewer`. */
   const [following, setFollowing] = useState<boolean | null>(null);
+  /** Why the latest check of it failed. Apart from `problem`, which could hide it and with it the way to check again. */
+  const [unread, setUnread] = useState<ReadProblem | null>(null);
   const [problem, setProblem] = useState<FollowProblem | null>(null);
   /** The handle claimed on this visit. */
   const [handle, setHandle] = useState<string | null>(null);
@@ -42,6 +44,7 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
   if (shownTo !== viewer) {
     setShownTo(viewer);
     setFollowing(null);
+    setUnread(null);
     setProblem(null);
     setHandle(null);
     setStopped(false);
@@ -58,6 +61,7 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
   // The follow is read again each time the screen comes to the front.
   const [turn, setTurn] = useState(0);
   const checkAgain = useCallback(() => {
+    setUnread(null);
     setProblem(null);
     setTurn((last) => last + 1);
   }, []);
@@ -68,6 +72,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
       setTurn((last) => last + 1);
       return () => {
         current.onScreen = false;
+        // On a phone it would stay on top of the screen that opens.
+        setClaiming(false);
       };
     }, []),
   );
@@ -85,7 +91,7 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
     isFollowing(nodeId, viewer, cancel.signal).then(
       (is) => !cancel.signal.aborted && setFollowing(is),
       // What was known before stays, if anything was.
-      (error) => !cancel.signal.aborted && setProblem((last) => last ?? { what: 'unknown', why: problemOf(error) }),
+      (error) => !cancel.signal.aborted && setUnread(problemOf(error)),
     );
     return () => cancel.abort();
   }, [nodeId, viewer, turn]);
@@ -132,7 +138,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
       setFollowing(is);
       if (is === want) return setStopped(!want);
       const why = problemOf(error);
-      setProblem({ what: is === null ? 'unknown' : want ? 'not-followed' : 'not-unfollowed', why });
+      if (is === null) setUnread(why);
+      else setProblem({ what: want ? 'not-followed' : 'not-unfollowed', why });
     }
   };
 
@@ -152,7 +159,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
       }
       if (!now.current.onScreen) return;
       if (!account) return requireSession(`/place/${nodeId}`);
-      if (account !== viewer) return setProblem({ what: 'switched' });
+      // Without a `viewer`, the session was only read or refreshed now.
+      if (viewer && account !== viewer) return setProblem({ what: 'switched' });
       if (!want) return put(account, false);
       let listener: Listener | null;
       try {
@@ -208,8 +216,8 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
   return {
     /** Null while it is not known. Signed out, a person follows nothing. */
     following: viewer ? following : false,
-    // Not knowing no longer matters once it is known, and a failed refresh hides nothing.
-    problem: problem?.what === 'unknown' && following !== null ? null : problem,
+    // Not knowing comes first, as nothing else can be done, and no longer matters once it is known.
+    problem: viewer && following === null && unread ? { what: 'unknown' as const, why: unread } : problem,
     handle,
     stopped,
     busy,

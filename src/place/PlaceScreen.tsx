@@ -153,7 +153,7 @@ function Follow({ id, reloadPlace }: { id: string; reloadPlace: () => void }) {
         ))}
       </View>
       {wrong ? <Problem>{wrong}</Problem> : null}
-      {following === null && problem?.what === 'unknown' ? (
+      {problem?.what === 'unknown' ? (
         <Button label="Check again" onPress={checkAgain} />
       ) : (
         <Button

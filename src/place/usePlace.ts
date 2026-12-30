@@ -43,17 +43,20 @@ export function usePlace(id: string) {
     const cancel = new AbortController();
     placeNotice(id, cancel.signal).then(
       (notice) => !cancel.signal.aborted && setAnswer({ turn, notice }),
-      (error) =>
-        !cancel.signal.aborted &&
-        setFailed({ turn, problem: error instanceof NoPlaceError ? 'not-found' : problemOf(error) }),
+      (error) => {
+        if (cancel.signal.aborted) return;
+        const gone = error instanceof NoPlaceError;
+        // What has been removed is not kept, also not for the next try.
+        if (gone) setAnswer(null);
+        setFailed({ turn, problem: gone ? 'not-found' : problemOf(error) });
+      },
     );
     return () => cancel.abort();
   }, [id, turn]);
 
   const problem = failed?.turn === turn ? failed.problem : null;
   return {
-    // What has been removed is not kept.
-    notice: problem === 'not-found' ? null : (answer?.notice ?? null),
+    notice: answer?.notice ?? null,
     isToday: answer?.notice.day === day,
     problem,
     reload,

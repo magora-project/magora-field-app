@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 
-import { UUID } from './ids';
+import { isUuid } from './ids';
 import { settleWithin } from './settleWithin';
 import { supabase } from './supabase';
 
@@ -56,7 +56,7 @@ const BASE = 'http://app.invalid';
 // The screens sign-in may go on to. Add a new one here, or it falls back to Today.
 const SCREENS = ['/today', '/map', '/listen', '/places', '/journal'];
 // A place, by a whole id and nothing else. Its query is dropped: the screen has none.
-const PLACE = new RegExp(`^/place/${UUID}$`, 'i');
+const PLACE = /^\/place\/([^/]+)$/;
 
 /** `next` can come from a deep link: returns it only if it is one of the app's screens, else Today. */
 export function safeNext(next: string | string[] | undefined): string {
@@ -65,7 +65,7 @@ export function safeNext(next: string | string[] | undefined): string {
       const { origin, pathname, search } = new URL(next, BASE);
       if (origin !== BASE) return '/today';
       if (SCREENS.includes(pathname)) return pathname + search;
-      if (PLACE.test(pathname)) return pathname;
+      if (isUuid(pathname.match(PLACE)?.[1])) return pathname;
     } catch {
       // Not a path: go to Today.
     }

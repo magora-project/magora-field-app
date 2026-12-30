@@ -222,6 +222,19 @@ describe('the page', () => {
     expect(screen.queryByRole('button', { name: FOLLOW })).toBeNull();
   });
 
+  test('a place found to be gone does not come back while it is looked for again', async () => {
+    await open();
+    mockData.placeNotice.mockRejectedValueOnce(new NoPlaceError()).mockReturnValue(new Promise(() => {}));
+    for (let i = 0; i < 2; i++) {
+      await act(async () => router.push('/today'));
+      await act(async () => router.back());
+      await settle();
+    }
+    expect(mockData.placeNotice).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('Cottonwood Wash')).toBeNull();
+    expect(screen.queryByRole('button', { name: FOLLOW })).toBeNull();
+  });
+
   test.each([
     ['unreachable', 'This place could not be loaded. Check your connection, then try again.'],
     ['refused', 'This place could not be loaded. Magora had a problem. Try again in a while.'],
@@ -521,6 +534,35 @@ describe('following, signed in', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('a check that fails after the account changed under a tap can still be made again', async () => {
+    await open();
+    const session = deferred<unknown>();
+    mockAuth.getSession.mockReturnValueOnce(session.promise);
+    await press(FOLLOW);
+    await signedInAs(BEN);
+    mockData.isFollowing.mockRejectedValueOnce(new ReadError('unreachable'));
+    await act(async () => session.resolve({ data: { session: mockAuth.session }, error: null }));
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Magora could not check/);
+    await press('Check again');
+    expect(button(FOLLOW)).toBeEnabled();
+    expect(mockData.followPlace).not.toHaveBeenCalled();
+  });
+
+  test('a session that is only read at the tap is not a change of account', async () => {
+    mockAuth.session = null;
+    await open();
+    mockAuth.getSession.mockImplementationOnce(async () => {
+      mockAuth.session = { user: { id: ANA } };
+      mockAuth.listeners.forEach((tell) => tell('TOKEN_REFRESHED', mockAuth.session));
+      return { data: { session: mockAuth.session }, error: null };
+    });
+    await press(FOLLOW);
+    await settle();
+    expect(screen.getByText(FOLLOWING)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('a check that fails is forgotten once one works, and hides nothing that is known', async () => {
     mockData.isFollowing.mockRejectedValueOnce(new ReadError('unreachable'));
     await open();
@@ -597,9 +639,17 @@ describe('claiming a handle', () => {
     await openSheet();
     const sheet = inSheet();
     expect(sheet.getByText('Your handle is public. It goes on every Listen you post, and on those you have already posted.')).toBeTruthy();
-    expect(sheet.getByText('On the Magora portal it gets a page that shows those Listens and any listening posts you own.')).toBeTruthy();
+    expect(sheet.getByText('On the Magora portal it gets a page with those Listens, a map of where they were made, and any listening posts you own.')).toBeTruthy();
     expect(sheet.getByText('A follow adds to the public count of followers of a place. That it was you is not shown, unless you turn that on in the portal.')).toBeTruthy();
     expect(sheet.getByText('This app cannot change or remove a handle once you claim it.')).toBeTruthy();
+  });
+
+  test('another screen that opens over it closes it', async () => {
+    await openSheet();
+    await act(async () => router.push('/today'));
+    await act(async () => router.back());
+    await settle();
+    expect(screen.queryByText(SHEET)).toBeNull();
   });
 
   test('Not now claims and follows nothing', async () => {

@@ -16,7 +16,7 @@ const TITLE = 'Pick a handle to follow places';
 // is off for a new handle (20260710_journal_follows.sql).
 const CONSENT = [
   'Your handle is public. It goes on every Listen you post, and on those you have already posted.',
-  'On the Magora portal it gets a page that shows those Listens and any listening posts you own.',
+  'On the Magora portal it gets a page with those Listens, a map of where they were made, and any listening posts you own.',
   'A follow adds to the public count of followers of a place. That it was you is not shown, unless you turn that on in the portal.',
   'This app cannot change or remove a handle once you claim it.',
 ];
