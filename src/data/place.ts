@@ -37,16 +37,18 @@ export function startOfDay(now: Date, days = 0): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
 }
 
-type Heard = { id: string; species_name: string | null; raw_label: string | null };
-// As NodePage names a detection.
-const nameOf = ({ species_name, raw_label }: Heard) => species_name || raw_label;
+export type Heard = { id: string; species_name: string | null; raw_label: string | null };
+/** As NodePage names a detection. */
+export const nameOf = ({ species_name, raw_label }: Heard) => species_name || raw_label;
 
-/** What NodePage shows of a node's detections: sure enough, and not refused by the range gate. A row it never checked passes. */
-const shown = (nodeId: string, columns: string) =>
+/**
+ * The detections that the portal shows, of every place: sure enough, and not refused by the range
+ * gate. A row it never checked passes. Take out those `isHiddenSpecies` names after the read.
+ */
+export const shown = (columns: string) =>
   supabase
     .from('detections')
     .select(columns)
-    .eq('node_id', nodeId)
     .gte('confidence', MIN_CONFIDENCE)
     .or('range_status.is.null,range_status.neq.quarantined');
 
@@ -68,7 +70,8 @@ async function countSince(nodeId: string, since: Date, cancel?: AbortSignal): Pr
   const heard = new Map<string, string>();
   for (let from = 0; ; from += PAGE) {
     const page = await read<Heard>(cancel, (signal) =>
-      shown(nodeId, 'id, species_name, raw_label')
+      shown('id, species_name, raw_label')
+        .eq('node_id', nodeId)
         .gte('detected_at', since.toISOString())
         .order('detected_at')
         .order('id')
@@ -93,7 +96,8 @@ async function countSince(nodeId: string, since: Date, cancel?: AbortSignal): Pr
 async function newest(nodeId: string, cancel?: AbortSignal): Promise<Detection[]> {
   type Row = Heard & { detected_at: string | null };
   const rows = await read<Row>(cancel, (signal) =>
-    shown(nodeId, 'id, species_name, raw_label, detected_at')
+    shown('id, species_name, raw_label, detected_at')
+      .eq('node_id', nodeId)
       .order('detected_at', { ascending: false })
       .limit(RECENT_LIMIT)
       .abortSignal(signal)
