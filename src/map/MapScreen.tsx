@@ -58,6 +58,7 @@ export function MapScreen() {
   // Someone chose what the map shows. Until then the list has everything, also what does not
   // fit on the map, whatever area the map reports.
   const steered = useRef(false);
+  const touch = useRef({ down: false, at: -Infinity });
   const [fits, setFits] = useState(0);
   const settled = area === WORLD && !placesReading.busy && !listensReading.busy;
   useEffect(() => {
@@ -67,6 +68,8 @@ export function MapScreen() {
     // With a part missing, it is done again once that loads.
     toFit.current = Boolean(placesReading.problem || listensReading.problem);
     steered.current = false;
+    // A tap that has ended did not ask for this move.
+    touch.current.at = -Infinity;
     map.current?.animateToRegion(region);
     // What it reads does not change once settled.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,7 +96,6 @@ export function MapScreen() {
   // The map also moves by itself, and when the sheet resizes it. Only a touch makes it someone's
   // choice, and only once the map moves: a tap alone is not one. Google's map, which also centres a
   // tapped pin, says itself which moves are gestures. Apple's never does, so there touches count.
-  const touch = useRef({ down: false, at: -Infinity });
   const touched = (down: boolean) => {
     touch.current = { down, at: performance.now() };
   };

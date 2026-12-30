@@ -13,11 +13,14 @@ const LIST_MIN = 120;
 const MAP_MIN = 80;
 // The most of the space the header takes. With large text it scrolls.
 const HEADER_MOST = 0.45;
+// Its grip and padding (`hold`, `grip` and `header` below), which HEADER_MOST does not limit.
+const HEADER_EDGE = 44;
 const SETTLE_MS = 200;
 
 /** The three heights in a space `room` high: just the header, half the space, and all of it. */
 export function sheetHeights(room: number, header: number): Heights {
-  const peek = Math.min(header, room);
+  // `header` can be from before the window got smaller.
+  const peek = Math.min(header, room, Math.ceil(room * HEADER_MOST) + HEADER_EDGE);
   return { peek, half: Math.max(peek, Math.min(room - MAP_MIN, Math.max(room / 2, peek + LIST_MIN))), full: room };
 }
 

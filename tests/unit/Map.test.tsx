@@ -187,6 +187,18 @@ describe('the map', () => {
     expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
   });
 
+  test('a tap just before it shows every pin does not make that move someone\'s', async () => {
+    const reads = holdListens();
+    await open();
+    await fireEvent(screen.getByTestId('map space'), 'touchStart');
+    await fireEvent(screen.getByTestId('map space'), 'touchEnd');
+    await act(async () => reads[0].resolve([]));
+    expect(animateToRegion).toHaveBeenCalledTimes(1);
+    await act(() => screen.getByTestId('map').props.onRegionChangeStart(BIG_BEND));
+    await reported(BIG_BEND);
+    expect(screen.getByText('2 places, 0 Listens')).toBeTruthy();
+  });
+
   test('it never asks where the person is', async () => {
     await open();
     expect(Object.keys(screen.getByTestId('map').props)).not.toContain('showsUserLocation');
@@ -609,6 +621,8 @@ describe('the sheet', () => {
     expect(sheetHeights(700, 180)).toEqual({ peek: 180, half: 350, full: 700 });
     expect(sheetHeights(700, 315)).toEqual({ peek: 315, half: 435, full: 700 });
     expect(sheetHeights(300, 135)).toEqual({ peek: 135, half: 220, full: 300 });
+    // The header was measured in a taller window.
+    expect(sheetHeights(300, 315)).toEqual({ peek: 179, half: 220, full: 300 });
   });
 
   test('a drag ends at the nearest height', () => {
