@@ -76,14 +76,15 @@ export function usePlaces() {
   const places = answer?.account && answer.account === viewer ? answer.places : null;
   const signedOut = answer !== null && answer.account === null && answer.viewer === viewer;
   const failure = failed?.viewer === viewer ? failed : null;
+  const problem = !away && failure?.turn === turn ? failure.problem : null;
   return {
     /** Null while it is not known, and when signed out. */
     places,
     /** Asked and answered. That `useSession` names no one does not mean this. */
     signedOut,
     /** The latest try is still under way, or about to start. */
-    busy: away || !(places || signedOut) || answer?.turn !== turn,
-    problem: !away && failure?.turn === turn ? failure.problem : null,
+    busy: away || (!problem && (!(places || signedOut) || answer?.turn !== turn)),
+    problem,
     /** The last try that ended failed, also while the next is under way, so the rest may be old. */
     old: failure !== null,
     reload,

@@ -238,7 +238,7 @@ describe('loading and failing', () => {
     const slow = deferred<PlaceNode[]>();
     mockPlaces.mockReturnValueOnce(slow.promise);
     await press('Try again');
-    expect(screen.getByText(LOOKING)).toBeTruthy();
+    expect(screen.getByText(`${LOOKING} ${OLD}`)).toBeTruthy();
     expect(screen.getByText("ana's wash")).toBeTruthy();
     await act(async () => slow.resolve([place('Mesa Trail post')]));
     expect(screen.getByText('You follow 1 place.')).toBeTruthy();
@@ -404,6 +404,16 @@ describe('who is looking', () => {
     expect(screen.getByText(SIGNED_OUT)).toBeTruthy();
   });
 
+  test('a late answer about who is signed in does not take away a newer list', async () => {
+    const late = deferred<unknown>();
+    mockAuth.getSession.mockReturnValueOnce(late.promise);
+    await open();
+    await leaveAndComeBack();
+    await act(async () => late.resolve({ data: { session: null }, error: null }));
+    expect(screen.getByText("ana's wash")).toBeTruthy();
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+  });
+
   test('a refreshed token of the same account reads nothing again', async () => {
     await open();
     await signedInAs(ANA);
@@ -463,6 +473,15 @@ describe('keeping up', () => {
     expect(announce).not.toHaveBeenCalled();
     await act(async () => slow.resolve([place('Mesa Trail post')]));
     expect(screen.queryByText("ana's wash")).toBeNull();
+  });
+
+  test('nothing is read for the app coming to the front while another tab is open', async () => {
+    const stop = jest.fn();
+    appState.mockReturnValueOnce({ remove: stop });
+    await open();
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => router.navigate('/map'));
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   test('signed out stays on the screen while it is checked again', async () => {

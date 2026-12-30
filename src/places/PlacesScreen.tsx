@@ -23,8 +23,9 @@ export function PlacesScreen() {
   const { places, signedOut, busy, problem, old, reload } = usePlaces();
   const rows = places ?? [];
 
-  const wrong = problem ? loadProblem(problem) + (rows.length ? ' What is shown may be old.' : '') : '';
-  // `old`: a later try failed, so it may no longer be so.
+  // `old`: the last try that ended failed, so what was read before it may no longer be so.
+  const mark = old && rows.length ? ' What is shown may be old.' : '';
+  const wrong = problem ? loadProblem(problem) + mark : '';
   const askSignIn = signedOut && !old;
   // Not while it is read again: a follow just made may be missing from the last answer.
   const none = places?.length === 0 && !busy && !old;
@@ -32,7 +33,7 @@ export function PlacesScreen() {
   if (askSignIn) line = 'Follow a place and it will be here.';
   else if (none) line = 'You do not follow a place yet.';
   // With a good list on the screen, reading it again needs no word.
-  else if (busy && !wrong && (old || !rows.length)) line = 'Looking…';
+  else if (busy && !wrong && (old || !rows.length)) line = `Looking…${mark}`;
   else if (!wrong) line = `You follow ${rows.length} ${rows.length === 1 ? 'place' : 'places'}.`;
   // The count stays on the screen while it is read again, but it is said only once it is sure.
   const unsure = busy && !old && rows.length > 0;
