@@ -17,6 +17,7 @@ import {
 import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
+import { onPostNews } from './postNews';
 import type { Machine } from './recorderMachine';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
@@ -240,6 +241,23 @@ export function useListenFlow() {
       // At work, `advance` may still be reading the file, and deletes it after.
       if (take && !take.sent && !take.busy) deleteAudio(take.uri);
     },
+    [],
+  );
+
+  // Posted from the Journal, where this same Listen is, or found there to be posted.
+  useEffect(
+    () =>
+      onPostNews((id, news) => {
+        if (current.current?.id !== id) return;
+        if (news === 'maybe-posted') {
+          setMaybePublic(true);
+          return setActionProblem(news);
+        }
+        // Nothing still waiting for its result may replace this.
+        if (!inFlight.current) current.current = null;
+        setActionProblem(null);
+        setLater({ at: 'posted' });
+      }),
     [],
   );
 

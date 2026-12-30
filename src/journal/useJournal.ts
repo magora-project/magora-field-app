@@ -7,6 +7,7 @@ import { type MyListen, myListens } from '../data/journal';
 import { fetchInsight, ListenError, publishListen } from '../data/listen';
 import { problemOf, type ReadProblem } from '../data/read';
 import { accountNow, requireSession, useSession } from '../lib/auth';
+import { tellPostNews } from '../listen/postNews';
 
 /** `session-unread`: who is signed in could not be told, for example offline. */
 export type JournalProblem = 'session-unread' | ReadProblem;
@@ -73,9 +74,11 @@ export function useJournal() {
   }
   /** The Listens whose last try to post got no answer. A read finds out what became of them. */
   const lost = useRef(new Set<string>());
+  const reading = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!turn) return;
     const cancel = new AbortController();
+    reading.current = cancel;
     const load = async () => {
       const fail = (problem: JournalProblem) => !cancel.signal.aborted && setFailed({ turn, viewer, problem });
       let account: string | null;
@@ -92,6 +95,7 @@ export function useJournal() {
       try {
         const rows = account ? await myListens(account, cancel.signal) : [];
         if (cancel.signal.aborted) return;
+        for (const row of rows) if (row.published) tellPostNews(row.id, 'posted');
         const listens = rows.map((row): OwnListen => {
           if (!lost.current.has(row.id)) return row;
           if (!row.published) return { ...row, tried: 'still-private' };
@@ -119,7 +123,7 @@ export function useJournal() {
   /** The one being posted. It goes on when its question is closed by leaving the tab. */
   const [posting, setPosting] = useState<string | null>(null);
   // State updates too late to stop a second tap.
-  const inFlight = useRef(false);
+  const inFlight = useRef<string | null>(null);
 
   const post = async () => {
     if (!viewer || asked?.step !== 'ask' || inFlight.current) return;
@@ -129,10 +133,12 @@ export function useJournal() {
       setAnswer((last) =>
         last?.account === viewer ? { ...last, listens: last.listens.flatMap((row) => (row.id === id ? update(row) : [row])) } : last,
       );
-      // For what the server made of it. This also drops a read begun before the change.
+      // Begun before the change. The cleanup that also aborts it runs a moment later.
+      reading.current?.abort();
+      // For what the server made of it.
       reload();
     };
-    inFlight.current = true;
+    inFlight.current = id;
     setPosting(id);
     tell({ problem: null });
     try {
@@ -152,17 +158,19 @@ export function useJournal() {
           return change(() => []);
         }
         lost.current.add(id);
+        tellPostNews(id, 'maybe-posted');
         const tried = { tried: 'no-answer' as const };
         setAsked((last) => (last?.listen.id === id ? { ...last, listen: { ...last.listen, ...tried } } : last));
         return change((row) => [{ ...row, ...tried }]);
       }
       lost.current.delete(id);
+      tellPostNews(id, 'posted');
       tell({ step: 'posted' });
       // The portal keeps an insight only for a posted Listen: this one is stored and public. It never rejects.
       void fetchInsight(id);
       change((row) => [{ ...row, published: true, tried: undefined }]);
     } finally {
-      inFlight.current = false;
+      inFlight.current = null;
       setPosting(null);
     }
   };
@@ -186,11 +194,14 @@ export function useJournal() {
     reload,
     asked,
     posting,
-    ask: (listen: OwnListen) => setAsked({ listen, step: 'ask', problem: null }),
+    /** Not while another is being posted: that one goes first. */
+    ask: (listen: OwnListen) => {
+      if (!inFlight.current) setAsked({ listen, step: 'ask', problem: null });
+    },
     post,
     /** Not while it is being posted: its answer would be missed. */
     close: () => {
-      if (!inFlight.current) setAsked(null);
+      if (asked?.step !== 'ask' || inFlight.current !== asked.listen.id) setAsked(null);
     },
     signIn: () => {
       setAsked(null);

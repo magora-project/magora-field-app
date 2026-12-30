@@ -31,13 +31,15 @@ type RowProps = {
   listen: OwnListen;
   now: number;
   posting: boolean;
+  /** Another one is being posted. */
+  waiting: boolean;
   onPost: () => void;
   /** Its text, and its button if it has one. Only for the one last asked about. */
   words?: Ref<Target>;
   button?: Ref<Target>;
 };
 
-function Row({ listen, now, posting, onPost, words, button }: RowProps) {
+function Row({ listen, now, posting, waiting, onPost, words, button }: RowProps) {
   const colors = useColors();
   const title = titleOf(listen);
   const when = ago(listen.detected_at, now);
@@ -51,7 +53,7 @@ function Row({ listen, now, posting, onPost, words, button }: RowProps) {
       </View>
       {canPost(listen) && !posting ? (
         <View style={styles.buttons}>
-          <Button ref={button} label="Post" fullLabel={`Post ${title}, ${when}`} onPress={onPost} />
+          <Button ref={button} label="Post" fullLabel={`Post ${title}, ${when}`} waiting={waiting} onPress={onPost} />
         </View>
       ) : null}
     </View>
@@ -127,6 +129,7 @@ export function JournalScreen() {
           listen={listen}
           now={now}
           posting={listen.id === posting}
+          waiting={posting !== null}
           onPost={() => {
             setOpener(listen.id);
             ask(listen);

@@ -12,6 +12,7 @@ import type { MyListen } from '../../src/data/journal';
 import { ListenError } from '../../src/data/listen';
 import { ReadError } from '../../src/data/read';
 import { consentLines } from '../../src/listen/consent';
+import { onPostNews } from '../../src/listen/postNews';
 
 const ANA = 'ana';
 const BEN = 'ben';
@@ -657,6 +658,82 @@ describe('posting', () => {
     expect(screen.queryByRole('button', { name: POST_ROW })).toBeNull();
     await act(async () => slow.resolve());
     expect(screen.queryByText('Posting…')).toBeNull();
+  });
+
+  test('while one is being posted, another cannot be asked about, and can be after', async () => {
+    const slow = deferred<void>();
+    mockData.publishListen.mockReturnValue(slow.promise);
+    mockData.myListens.mockResolvedValue([listen(), listen({ species: heard('Elf Owl') })]);
+    await open();
+    await press(/^Post Cactus Wren/);
+    await press(POST);
+    await leaveAndComeBack();
+    await press(/^Post Elf Owl/);
+    expect(screen.queryByText(ASK)).toBeNull();
+    await act(async () => slow.resolve());
+    await settle();
+    await press(/^Post Elf Owl/);
+    expect(title(ASK)).toBeTruthy();
+    await press('Keep it private');
+    expect(screen.queryByText(ASK)).toBeNull();
+  });
+
+  test('found posted before its own answer comes: it can be closed', async () => {
+    mockData.publishListen.mockReturnValue(new Promise(() => {}));
+    const { row } = await ask();
+    await press(POST);
+    mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await settle();
+    expect(title('Posted')).toBeTruthy();
+    await press('Done');
+    expect(screen.queryByText('Posted')).toBeNull();
+  });
+
+  test('a read begun before the post that ends at the same moment does not undo it', async () => {
+    const { row } = await ask();
+    const early = deferred<MyListen[]>();
+    const slow = deferred<void>();
+    mockData.myListens.mockReturnValueOnce(early.promise).mockReturnValue(new Promise(() => {}));
+    mockData.publishListen.mockReturnValue(slow.promise);
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await press(POST);
+    await act(async () => {
+      slow.resolve();
+      // Later than the post's own answer, but before React has rendered it.
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      early.resolve([row]);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    await press('Done');
+    expect(screen.getByText(POSTED)).toBeTruthy();
+  });
+
+  test('gone after a post with no answer: it does not say that it was never posted', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow')).mockRejectedValue(new ListenError('not-found', 'gone'));
+    await ask();
+    mockData.myListens.mockRejectedValue(new ReadError('unreachable'));
+    await press(POST);
+    await press(POST);
+    expect(title('This Listen is gone')).toBeTruthy();
+    expect(screen.getByText('It is no longer in your account. It may have been deleted somewhere else.')).toBeTruthy();
+    expect(screen.queryByText(/not posted/)).toBeNull();
+  });
+
+  test('the Listen tab is told what became of a post, and of one posted elsewhere', async () => {
+    const news: unknown[] = [];
+    const stop = onPostNews((...one) => news.push(one));
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    const { row } = await ask();
+    await press(POST);
+    expect(news).toEqual([[row.id, 'maybe-posted']]);
+    await press(POST);
+    expect(news.at(-1)).toEqual([row.id, 'posted']);
+    news.length = 0;
+    mockData.myListens.mockResolvedValue([listen({ id: 'elsewhere', published: true }), listen()]);
+    await leaveAndComeBack();
+    expect(news).toEqual([['elsewhere', 'posted']]);
+    stop();
   });
 });
 

@@ -9,6 +9,7 @@ import Listen from '../../app/(tabs)/listen';
 import SignIn from '../../app/sign-in';
 import config from '../../app.config';
 import { ListenError, type PollResult } from '../../src/data/listen';
+import { tellPostNews } from '../../src/listen/postNews';
 import type { Recorder } from '../../src/listen/useRecorder';
 
 type Heard = NonNullable<PollResult['species']>[number];
@@ -830,6 +831,46 @@ describe('the result', () => {
     await act(async () => insight.resolve('The wash is busy this morning.'));
     expect(screen.getByText('The wash is busy this morning.')).toBeTruthy();
     expect(mockData.fetchInsight).toHaveBeenCalledWith('listen-1');
+  });
+});
+
+describe('posted from the Journal meanwhile', () => {
+  const news = (id: string, what: 'posted' | 'maybe-posted') => act(async () => tellPostNews(id, what));
+
+  test('a result that is posted is no longer offered as private', async () => {
+    await open();
+    await record();
+    await news('another', 'posted');
+    expect(button('Keep it private')).toBeEnabled();
+    await news('listen-1', 'posted');
+    await flush();
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('a result that may be posted is not called private', async () => {
+    await open();
+    await record();
+    await news('listen-1', 'maybe-posted');
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(/may be on the map/);
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+  });
+
+  test('nor is one whose result this screen is still waiting for, also when that comes', async () => {
+    let answer: (result: PollResult) => void = () => {};
+    mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' }).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await open();
+    await record();
+    await act(() => jest.advanceTimersByTimeAsync(31_000));
+    expect(title(STILL)).toBeTruthy();
+    await news('listen-1', 'posted');
+    expect(title('Posted')).toBeTruthy();
+    await act(async () => answer({ status: 'complete', species: [WREN] }));
+    await flush();
+    expect(title('Posted')).toBeTruthy();
   });
 });
 
