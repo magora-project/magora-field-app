@@ -136,11 +136,10 @@ export function MapScreen() {
 
   // A Listen can be taken back after it was chosen, or newer ones can take its place in a full
   // answer. Either way its pin is gone.
-  const gone =
-    chosen?.kind === 'listen' &&
-    listensReading.known &&
-    inBox(chosen.at, area) &&
-    !listens.some(({ id }) => id === chosen.at.id);
+  const listenNow = chosen?.kind === 'listen' ? listens.find(({ id }) => id === chosen.at.id) : undefined;
+  const gone = chosen?.kind === 'listen' && listensReading.known && inBox(chosen.at, area) && !listenNow;
+  // Its listener can add a name after posting. Kept, for when it is out of view and so not in `listens`.
+  if (chosen?.kind === 'listen' && listenNow && listenNow.handle !== chosen.at.handle) setChosen({ kind: 'listen', at: listenNow });
   // As the last answer has it: a place can have gone offline since, or be off the map.
   const placeNow = chosen?.kind === 'place' ? places.find(({ id }) => id === chosen.at.id) : undefined;
   if (gone || (chosen?.kind === 'place' && !placeNow)) setChosen(null);

@@ -288,6 +288,20 @@ describe('the map', () => {
     expect(screen.queryByText('Chosen on the map')).toBeNull();
   });
 
+  test('a chosen Listen shows a name its listener has added since, also once out of view', async () => {
+    mockListens.mockResolvedValue([]);
+    mockSessions.mockResolvedValue([session('s', 29.25, -103.25)]);
+    await open();
+    await act(() => screen.getByTestId('pin Verdin').props.onPress());
+    mockSessions.mockResolvedValue([session('s', 29.25, -103.25, { listener_handle: 'newname' })]);
+    await leaveAndReturn();
+    // Under "Chosen on the map" and in its own section.
+    expect(screen.getAllByText(/newname/)).toHaveLength(2);
+    await moveTo({ ...BIG_BEND, latitude: 45 });
+    expect(screen.getByText('Chosen on the map')).toBeTruthy();
+    expect(screen.getAllByText(/newname/)).toHaveLength(1);
+  });
+
   test('only confident voices that are not hidden are shown, the surest first', async () => {
     mockListens.mockResolvedValue([
       listen('mixed', 29.25, -103.25, [heard('Verdin', 0.5), heard('Human vocal', 0.99), heard('Canyon Towhee', 0.3), heard('House Finch', 0.29)]),
@@ -578,21 +592,26 @@ describe('the sheet', () => {
     expect(screen.getByTestId('sheet status').props.scrollEnabled).toBe(true);
   });
 
+  const height = () => StyleSheet.flatten(screen.getByTestId('sheet').props.style).height;
+  /** A finger on the sheet's header, first at 400. */
+  function newFinger() {
+    let y = 400;
+    /** Moves it to `next`, as React Native reports it. */
+    return (handler: 'onResponderGrant' | 'onResponderMove' | 'onResponderRelease', next: number, at: number) => {
+      const touch = { touchActive: true, startPageX: 0, startPageY: 400, startTimeStamp: 1, currentPageX: 0, currentPageY: next, currentTimeStamp: at, previousPageX: 0, previousPageY: y, previousTimeStamp: at - 1 };
+      y = next;
+      const touchHistory = { touchBank: [touch], numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: at };
+      return act(() => screen.getByTestId('sheet header').props[handler]({ touchHistory, nativeEvent: { touches: [touch] }, persist: () => {} }));
+    };
+  }
+
   test('data that arrives during a drag does not start it over', async () => {
     const reads = holdListens();
     await open();
     await layout('room', 700);
     await layout('sheet header', 150);
     await tick(1_000);
-    const height = () => StyleSheet.flatten(screen.getByTestId('sheet').props.style).height;
-    let y = 400;
-    /** A finger at `next`, as React Native reports it. */
-    const finger = (handler: 'onResponderGrant' | 'onResponderMove' | 'onResponderRelease', next: number, at: number) => {
-      const touch = { touchActive: true, startPageX: 0, startPageY: 400, startTimeStamp: 1, currentPageX: 0, currentPageY: next, currentTimeStamp: at, previousPageX: 0, previousPageY: y, previousTimeStamp: at - 1 };
-      y = next;
-      const touchHistory = { touchBank: [touch], numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: at };
-      return act(() => screen.getByTestId('sheet header').props[handler]({ touchHistory, nativeEvent: { touches: [touch] }, persist: () => {} }));
-    };
+    const finger = newFinger();
     expect(height()).toBe(350);
     await finger('onResponderGrant', 400, 1);
     await finger('onResponderMove', 350, 100);
@@ -607,6 +626,25 @@ describe('the sheet', () => {
     await tick(1_000);
     // Half, now that the header is taller.
     expect(height()).toBe(380);
+  });
+
+  test('a drag that catches the sheet as it moves starts from where it is', async () => {
+    await open();
+    await layout('room', 700);
+    await layout('sheet header', 150);
+    await tick(1_000);
+    await fireEvent.press(more());
+    await tick(100);
+    const caught = height();
+    expect(caught).toBeGreaterThan(350);
+    expect(caught).toBeLessThan(690);
+    const finger = newFinger();
+    await finger('onResponderGrant', 400, 1);
+    await finger('onResponderMove', 390, 100);
+    expect(height()).toBeCloseTo(caught + 10);
+    // Nor does it go on moving under the finger.
+    await tick(1_000);
+    expect(height()).toBeCloseTo(caught + 10);
   });
 
   test('choosing a row on a full sheet uncovers the map', async () => {

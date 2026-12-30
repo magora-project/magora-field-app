@@ -72,7 +72,10 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
         // Not from the first touch, which can be a tap on a button.
         onMoveShouldSetPanResponder: (_event, { dx, dy }) => Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
         onPanResponderGrant: () => {
-          from.current = now.current.rest;
+          // It can still be settling from the last move.
+          height.stopAnimation((at) => {
+            from.current = at;
+          });
         },
         onPanResponderMove: (_event, { dy }) => {
           const { full, peek } = now.current.heights;
