@@ -288,6 +288,18 @@ describe('the map', () => {
     expect(screen.queryByText('Chosen on the map')).toBeNull();
   });
 
+  test('a chosen Listen follows a change to its recordings', async () => {
+    mockListens.mockResolvedValue([]);
+    mockSessions.mockResolvedValue([session('s', 29.25, -103.25, { capture_count: 3 })]);
+    await open();
+    await act(() => screen.getByTestId('pin Verdin').props.onPress());
+    mockSessions.mockResolvedValue([session('s', 29.25, -103.25, { capture_count: 2, species: [heard('Canyon Wren')] })]);
+    await leaveAndReturn();
+    // Under "Chosen on the map" and in its own section.
+    expect(screen.getAllByText('Canyon Wren')).toHaveLength(2);
+    expect(screen.getAllByText(/2 spots/)).toHaveLength(2);
+  });
+
   test('a chosen Listen shows a name its listener has added since, also once out of view', async () => {
     mockListens.mockResolvedValue([]);
     mockSessions.mockResolvedValue([session('s', 29.25, -103.25)]);
