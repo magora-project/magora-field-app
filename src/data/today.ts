@@ -4,21 +4,29 @@ import { isHiddenSpecies, voicesOf } from '../lib/species';
 import { supabase } from '../lib/supabase';
 import { LISTEN_LIMIT, recentPublicListens, recentPublicSessions } from './map';
 import { type Heard, nameOf, shown } from './place';
-import { problemOf, read, ReadError, type ReadProblem } from './read';
+import { PAGE, problemOf, read, ReadError, type ReadProblem } from './read';
 
 const DAYS = 7;
 const LIMIT = 50;
+// Of PAGE voices each, for one part of the places: a week at a busy one can be thousands.
+const MOST_PAGES = 5;
 // How many places one address names: with all of someone's, it could be too long to send.
 const PLACES_AT_ONCE = 100;
 
-/** `key` is unique in a feed, and `at` is when it was heard. */
+/** `key` is unique in a feed, and `at` is when it was heard, or last heard. */
 export type FeedItem = { key: string; at: string } & (
-  | { kind: 'heard'; species: string; placeId: string; placeName: string }
+  /**
+   * A species at one place. `count`: how many times in the last 7 days, or, with `atLeast`, how
+   * many of them were read.
+   */
+  | { kind: 'heard'; species: string; placeId: string; placeName: string; count: number; atLeast: boolean }
   /** A posted Listen, from the app or the portal. `voices`: the surest first, never empty. */
   | { kind: 'listen'; spots: number; voices: string[]; handle: string | null }
 );
 
 export type Feed = {
+  /** Of the places that the person follows, or of everyone's public Listens. */
+  of: 'followed' | 'everyone';
   /** Newest first. */
   items: FeedItem[];
   /** There is never a next page. */
@@ -31,50 +39,79 @@ export type Feed = {
 
 const byNewest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
 
-type Voice = Heard & { node_id: string; detected_at: string; nodes: { name: string } };
+type Voice = Heard & { node_id: string; detected_at: string };
+type Place = { node_id: string; nodes: { name: string } };
 
-async function followedFeed(userId: string, cancel?: AbortSignal): Promise<Feed> {
-  const since = new Date(Date.now() - DAYS * 86_400_000).toISOString();
-  // By id: a follow added during the read moves later ones on, and the last one of a part into the next.
-  const voices = new Map<string, Voice>();
-  let mayMiss = false;
-  for (let from = 0; ; from += PLACES_AT_ONCE) {
-    const follows = await read<{ node_id: string }>(cancel, (signal) =>
-      supabase
-        .from('journal_follows')
-        .select('node_id')
-        // The server gives only the caller's own. This also gives none if that is another account by now.
-        .eq('follower_id', userId)
-        .order('node_id')
-        .range(from, from + PLACES_AT_ONCE - 1)
-        .abortSignal(signal)
-        .retry(false),
-    );
-    if (follows.length) {
-      const heard = await read<Voice>(cancel, (signal) =>
-        shown('id, node_id, species_name, raw_label, detected_at, nodes!inner(name)')
-          .in('node_id', follows.map(({ node_id }) => node_id))
-          .gte('detected_at', since)
-          .order('detected_at', { ascending: false })
-          .limit(LIMIT)
-          .abortSignal(signal)
-          .retry(false)
-          .overrideTypes<Voice[], { merge: false }>(),
-      );
-      if (heard.length >= LIMIT) mayMiss = true;
-      for (const one of heard) voices.set(one.id, one);
-    }
-    if (follows.length < PLACES_AT_ONCE) break;
-  }
-  // The parts can be complete and still be too many together.
-  if (voices.size > LIMIT) mayMiss = true;
-  const newest = [...voices.values()].map((voice) => ({ ...voice, at: voice.detected_at })).sort(byNewest);
-  const items = newest.slice(0, LIMIT).flatMap((voice): FeedItem[] => {
-    const species = nameOf(voice);
-    if (!species || isHiddenSpecies(species)) return [];
-    return [{ kind: 'heard', key: `heard ${voice.id}`, at: voice.at, species, placeId: voice.node_id, placeName: voice.nodes.name }];
+/** The next places that `userId` follows, after the place `after`. */
+const nextPlaces = (userId: string, after: string | undefined, cancel?: AbortSignal) =>
+  read<Place>(cancel, (signal) => {
+    const follows = supabase
+      .from('journal_follows')
+      .select('node_id, nodes!inner(name)')
+      // The server gives only the caller's own. This also gives none if that is another account by now.
+      .eq('follower_id', userId);
+    // From where the last part ended, not by a count: an unfollow meanwhile would make that skip one.
+    return (after ? follows.gt('node_id', after) : follows)
+      .order('node_id')
+      .limit(PLACES_AT_ONCE)
+      .abortSignal(signal)
+      .retry(false)
+      .overrideTypes<Place[], { merge: false }>();
   });
-  return { items, end: true, mayMiss, missing: null };
+
+/** Everything heard at `places` since then, newest first. `cutOff`: there was too much, so the oldest is not in it. */
+async function heardAt(places: Place[], sinceIso: string, cancel?: AbortSignal) {
+  // By id: a voice added during the read moves later rows on, and the last one of a page into the next.
+  const voices = new Map<string, Voice>();
+  for (let page = 0; page < MOST_PAGES; page++) {
+    const rows = await read<Voice>(cancel, (signal) =>
+      shown('id, node_id, species_name, raw_label, detected_at')
+        .in('node_id', places.map(({ node_id }) => node_id))
+        .gte('detected_at', sinceIso)
+        .order('detected_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(page * PAGE, page * PAGE + PAGE - 1)
+        .abortSignal(signal)
+        .retry(false)
+        .overrideTypes<Voice[], { merge: false }>(),
+    );
+    for (const row of rows) voices.set(row.id, row);
+    if (rows.length < PAGE) return { voices: [...voices.values()], cutOff: false };
+  }
+  return { voices: [...voices.values()], cutOff: true };
+}
+
+/** Null when `userId` follows nothing. */
+async function followedFeed(userId: string, cancel?: AbortSignal): Promise<Feed | null> {
+  const since = new Date(Date.now() - DAYS * 86_400_000).toISOString();
+  const rows = new Map<string, FeedItem & { kind: 'heard' }>();
+  let mayMiss = false;
+  let after: string | undefined;
+  for (;;) {
+    const places = await nextPlaces(userId, after, cancel);
+    if (places.length) {
+      const names = new Map(places.map(({ node_id, nodes }) => [node_id, nodes.name]));
+      const { voices, cutOff } = await heardAt(places, since, cancel);
+      mayMiss ||= cutOff;
+      for (const voice of voices) {
+        const species = nameOf(voice);
+        if (!species || isHiddenSpecies(species)) continue;
+        const placeId = voice.node_id;
+        const key = `heard ${placeId} ${species}`;
+        const row = rows.get(key);
+        // The first one is the newest.
+        if (row) row.count += 1;
+        else {
+          const placeName = names.get(placeId) ?? '';
+          rows.set(key, { kind: 'heard', key, at: voice.detected_at, species, placeId, placeName, count: 1, atLeast: cutOff });
+        }
+      }
+    } else if (!after) return null;
+    if (places.length < PLACES_AT_ONCE) break;
+    after = places[places.length - 1].node_id;
+  }
+  const items = [...rows.values()].sort(byNewest);
+  return { of: 'followed', items: items.slice(0, LIMIT), end: true, mayMiss: mayMiss || items.length > LIMIT, missing: null };
 }
 
 async function publicFeed(cancel?: AbortSignal): Promise<Feed> {
@@ -102,12 +139,13 @@ async function publicFeed(cancel?: AbortSignal): Promise<Feed> {
       const voices = voicesOf(species);
       return voices.length ? [{ kind: 'listen', key, at, spots, voices, handle: listener_handle }] : [];
     });
-  return { items, end: true, mayMiss: cuts.length > 0, missing: problems[0] ?? null };
+  return { of: 'everyone', items, end: true, mayMiss: cuts.length > 0, missing: problems[0] ?? null };
 }
 
 /**
- * Who was heard in the last 7 days at the places `userId` follows, or, for null, the newest
- * Listens that anyone has posted. Throws ReadError when nothing could be read.
+ * Who was heard in the last 7 days at the places `userId` follows. For null, and for someone who
+ * follows nothing, the newest Listens that anyone has posted. Throws ReadError when nothing could be read.
  */
-export const todayFeed = (userId: string | null, cancel?: AbortSignal): Promise<Feed> =>
-  userId ? followedFeed(userId, cancel) : publicFeed(cancel);
+export async function todayFeed(userId: string | null, cancel?: AbortSignal): Promise<Feed> {
+  return (userId && (await followedFeed(userId, cancel))) || publicFeed(cancel);
+}

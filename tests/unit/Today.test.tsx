@@ -45,13 +45,16 @@ const signedInAs = (id: string | null) => {
 };
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-const heard = (species: string, minutes = 5, placeName = 'Cottonwood Wash'): FeedItem => ({
+const heard = (species: string, minutes = 5, over = {}): FeedItem => ({
   kind: 'heard',
   key: `heard ${species} ${minutes}`,
   at: minutesAgo(minutes),
   species,
   placeId: WASH,
-  placeName,
+  placeName: 'Cottonwood Wash',
+  count: 1,
+  atLeast: false,
+  ...over,
 });
 const listen = (voices: string[], minutes = 120, over = {}): FeedItem => ({
   kind: 'listen',
@@ -62,7 +65,14 @@ const listen = (voices: string[], minutes = 120, over = {}): FeedItem => ({
   handle: 'fieldtest',
   ...over,
 });
-const feed = (items: FeedItem[], over: Partial<Feed> = {}): Feed => ({ items, end: true, mayMiss: false, missing: null, ...over });
+const feed = (items: FeedItem[], over: Partial<Feed> = {}): Feed => ({
+  of: items[0]?.kind === 'heard' ? 'followed' : 'everyone',
+  items,
+  end: true,
+  mayMiss: false,
+  missing: null,
+  ...over,
+});
 
 const routes = {
   _layout: RootLayout,
@@ -105,6 +115,7 @@ function deferred<T>() {
 const QUIET = 'Quiet so far. Follow a place, or go listen to yours.';
 const FOLLOWED = 'Places you follow, last 7 days';
 const PUBLIC = 'Newest Listens, from anyone';
+const HINT = 'You do not follow a place yet, so these are from everyone. To follow one, open it from the map.';
 const UNREAD = 'Your sign-in could not be checked. Check your connection, then try again.';
 
 const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => jest.spyOn(console, level));
@@ -147,21 +158,55 @@ describe('what it shows', () => {
 
   test('signed in: the voices at followed places, each opening its place', async () => {
     mockAuth.session = { user: { id: ANA } };
-    mockFeed.mockResolvedValue(feed([heard('Cactus Wren'), heard('Verdin', 90)]));
+    mockFeed.mockResolvedValue(feed([heard('Cactus Wren', 5, { count: 4 }), heard('Elf Owl', 30), heard('Verdin', 90, { count: 5_000, atLeast: true })]));
     const app = await open();
     expect(mockFeed).toHaveBeenCalledWith(ANA, expect.anything());
     expect(screen.getByRole('header', { name: FOLLOWED })).toBeTruthy();
-    expect(screen.getByText('Cottonwood Wash · 5 min ago')).toBeTruthy();
+    expect(screen.getByText('Cottonwood Wash · 4 times, last 5 min ago')).toBeTruthy();
+    expect(screen.getByText('Cottonwood Wash · once, 30 min ago')).toBeTruthy();
+    expect(screen.queryByText(HINT)).toBeNull();
     expect(screen.getByText('That is the end of the last 7 days.')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('link', { name: 'Verdin at Cottonwood Wash, 2h ago' }));
+    await fireEvent.press(screen.getByRole('link', { name: 'Verdin at Cottonwood Wash, at least 5000 times, last 2h ago' }));
     expect(app.getPathname()).toBe(`/place/${WASH}`);
   });
 
-  test.each([null, ANA])('empty, for %s: it says so, with ways on, and no end marker', async (id) => {
+  test("signed in, following nothing: everyone's Listens, called that, with how to follow a place", async () => {
+    mockAuth.session = { user: { id: ANA } };
+    mockFeed.mockResolvedValue(feed([listen(['Verdin'])], { mayMiss: true }));
+    const app = await open();
+    expect(screen.getByRole('header', { name: PUBLIC })).toBeTruthy();
+    expect(screen.getByText(HINT)).toBeTruthy();
+    expect(announce).toHaveBeenLastCalledWith(expect.stringContaining(HINT));
+    expect(screen.queryByRole('header', { name: FOLLOWED })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText(/there may be more/)).toBeTruthy();
+    await press('Open the map');
+    expect(app.getPathname()).toBe('/map');
+    // After a first follow.
+    mockFeed.mockResolvedValue(feed([heard('Elf Owl')]));
+    await act(async () => router.navigate('/today'));
+    await settle();
+    expect(screen.getByRole('header', { name: FOLLOWED })).toBeTruthy();
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByText('Verdin')).toBeNull();
+  });
+
+  test('signed out, nothing is said about following', async () => {
+    await open();
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open the map' })).toBeNull();
+  });
+
+  test.each([
+    [null, 'everyone'],
+    [ANA, 'everyone'],
+    [ANA, 'followed'],
+  ] as const)('empty, for %s of %s: it says so, with ways on, and no end marker', async (id, of) => {
     mockAuth.session = id ? { user: { id } } : null;
-    mockFeed.mockResolvedValue(feed([]));
+    mockFeed.mockResolvedValue(feed([], { of }));
     const app = await open();
     expect(screen.getByText(QUIET)).toBeTruthy();
+    expect(screen.queryByText(HINT)).toBeNull();
     expect(screen.queryByText(/That is the end/)).toBeNull();
     await press('Go listen');
     expect(app.getPathname()).toBe('/listen');
@@ -393,6 +438,19 @@ describe('who is looking', () => {
     await signedInAs(BEN);
     await settle();
     expect(screen.queryByText('Verdin')).toBeNull();
+    expect(screen.getByText('Looking…')).toBeTruthy();
+  });
+
+  test('an account that comes back before the other was even read is read anew, not called quiet', async () => {
+    mockAuth.session = { user: { id: ANA } };
+    mockFeed.mockResolvedValueOnce(feed([], { of: 'followed' })).mockReturnValue(new Promise(() => {}));
+    await open();
+    expect(screen.getByText(QUIET)).toBeTruthy();
+    mockAuth.getSession.mockReturnValue(new Promise(() => {}));
+    await signedInAs(BEN);
+    await signedInAs(ANA);
+    await settle();
+    expect(screen.queryByText(QUIET)).toBeNull();
     expect(screen.getByText('Looking…')).toBeTruthy();
   });
 

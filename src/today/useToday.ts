@@ -41,6 +41,13 @@ export function useToday() {
 
   const [answer, setAnswer] = useState<{ turn: number; account: string | null; feed: Feed } | null>(null);
   const [failed, setFailed] = useState<{ turn: number; viewer: string | null; problem: TodayProblem } | null>(null);
+  // Nothing of one account stays, also not for when it comes back.
+  const [shownTo, setShownTo] = useState(viewer);
+  if (shownTo !== viewer) {
+    setShownTo(viewer);
+    setAnswer(null);
+    setFailed(null);
+  }
   useEffect(() => {
     if (!turn) return;
     const cancel = new AbortController();

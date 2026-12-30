@@ -21,12 +21,18 @@ const loadProblem = (problem: TodayProblem) =>
     ? 'Your sign-in could not be checked. Check your connection, then try again.'
     : `Today could not be loaded. ${WHAT_TO_DO[problem]}`;
 
+/** Over the last 7 days, as the heading says. */
+function times({ count, atLeast, at }: FeedItem & { kind: 'heard' }, now: number): string {
+  const often = count === 1 ? 'once' : `${count} times`;
+  return `${atLeast ? 'at least ' : ''}${often}, ${count > 1 || atLeast ? 'last ' : ''}${ago(at, now)}`;
+}
+
 /** What the end of the list is the end of. `old`: a later try failed, and none has worked since. */
-function endLine({ mayMiss, missing }: Feed, signedIn: boolean, old: boolean): string {
+function endLine({ of, mayMiss, missing }: Feed, old: boolean): string {
   if (old) return 'That is the end of what was loaded before.';
   if (missing) return 'That is the end for now. Some Listens may be missing.';
   if (mayMiss) return 'That is the end for now. These are only the newest: there may be more.';
-  return signedIn ? 'That is the end of the last 7 days.' : 'That is the end. There are no older Listens to show.';
+  return of === 'followed' ? 'That is the end of the last 7 days.' : 'That is the end. There are no older Listens to show.';
 }
 
 function Row({ item, now }: { item: FeedItem; now: number }) {
@@ -42,16 +48,16 @@ function Row({ item, now }: { item: FeedItem; now: number }) {
       </View>
     );
   }
-  const { species, placeId, placeName, at } = item;
+  const { species, placeId, placeName } = item;
   return (
     <Link asChild href={{ pathname: '/place/[id]', params: { id: placeId } }}>
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel={`${species} at ${placeName}, ${ago(at, now)}`}
+        accessibilityLabel={`${species} at ${placeName}, ${times(item, now)}`}
         style={StyleSheet.flatten(look)}>
         <Text style={[styles.name, { color: colors.link }]}>{species}</Text>
         <Text style={line}>
-          {placeName} · {ago(at, now)}
+          {placeName} · {times(item, now)}
         </Text>
       </Pressable>
     </Link>
@@ -69,7 +75,7 @@ export function TodayScreen() {
   if (problem) wrong = loadProblem(problem) + (items.length ? ' What is shown may be old.' : '');
   else if (feed?.missing && !busy) wrong = `Some Listens may be missing. ${WHAT_TO_DO[feed.missing]}`;
 
-  const heading = feed ? (signedIn ? 'Places you follow, last 7 days' : 'Newest Listens, from anyone') : '';
+  const heading = feed ? (feed.of === 'followed' ? 'Places you follow, last 7 days' : 'Newest Listens, from anyone') : '';
   // Said only of a feed that was just read: an older answer proves nothing about now.
   const quiet = !items.length && !busy && !wrong && !feed?.mayMiss;
   let line = '';
@@ -79,7 +85,11 @@ export function TodayScreen() {
     if (quiet) line = 'Quiet so far. Follow a place, or go listen to yours.';
     else line = 'None of the newest has a voice to show. There may be older ones that do.';
   }
-  useAnnounce([wrong, heading && `${heading}.`, line].filter(Boolean).join(' '));
+  const hint =
+    signedIn && feed?.of === 'everyone' && items.length
+      ? 'You do not follow a place yet, so these are from everyone. To follow one, open it from the map.'
+      : '';
+  useAnnounce([wrong, heading && `${heading}.`, hint, line].filter(Boolean).join(' '));
 
   const text = [styles.text, { color: colors.text }];
   return (
@@ -108,18 +118,19 @@ export function TodayScreen() {
             {heading}
           </Text>
         ) : null}
+        {hint ? <Text style={text}>{hint}</Text> : null}
         {line ? <Text style={text}>{line}</Text> : null}
       </View>
-      {quiet ? (
+      {quiet || hint ? (
         <View style={styles.buttons}>
           <Button label="Open the map" onPress={() => router.navigate('/map')} />
-          <Button label="Go listen" onPress={() => router.navigate('/listen')} />
+          {quiet ? <Button label="Go listen" onPress={() => router.navigate('/listen')} /> : null}
         </View>
       ) : null}
       {items.map((item) => (
         <Row key={item.key} item={item} now={now} />
       ))}
-      {feed && items.length ? <Text style={text}>{endLine(feed, signedIn, old)}</Text> : null}
+      {feed && items.length ? <Text style={text}>{endLine(feed, old)}</Text> : null}
     </ScrollView>
   );
 }

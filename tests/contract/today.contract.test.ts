@@ -5,6 +5,8 @@
 // stack (contract entry 7).
 import { randomUUID } from 'crypto';
 
+import { claimHandle } from '../../src/data/listener';
+import { followPlace } from '../../src/data/place';
 import { type FeedItem, todayFeed } from '../../src/data/today';
 import { supabase } from '../../src/lib/supabase';
 import { resetListens, SEEDED_LISTEN_IDS, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from './stack';
@@ -30,7 +32,7 @@ const voices: string[] = [];
 const sessions: string[] = [];
 const newUsers: string[] = [];
 
-/** A detection at Cottonwood Wash, now unless `over` says otherwise. Returns its key in the feed. */
+/** A detection at Cottonwood Wash, now unless `over` says otherwise. Returns its id. */
 async function hear(species_name: string, over: Record<string, unknown> = {}): Promise<string> {
   const { data, error } = await serviceClient()
     .from('detections')
@@ -39,7 +41,7 @@ async function hear(species_name: string, over: Record<string, unknown> = {}): P
     .single();
   if (error) throw error;
   voices.push(data.id);
-  return `heard ${data.id}`;
+  return data.id;
 }
 
 /** A posted Listen, unless `over` says otherwise. */
@@ -91,77 +93,102 @@ afterEach(async () => {
 afterAll(() => supabase.auth.stopAutoRefresh());
 
 describe('signed in', () => {
+  /** What the seed has at Cottonwood Wash, in any order: near midnight in UTC its times can be equal. */
+  const seeded = (over: Record<string, number> = {}) =>
+    Object.entries({ 'Cactus Wren': 4, Verdin: 2, 'Vermilion Flycatcher': 1, ...over }).sort();
+  const counts = (items: FeedItem[]) =>
+    items.flatMap((item) => (item.kind === 'heard' && item.placeId === WASH ? [[item.species, item.count]] : [])).sort();
+  const isNewestFirst = (items: FeedItem[]) => {
+    const times = items.map(({ at }) => Date.parse(at));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+  };
+
   test('followed place items only', async () => {
     const { user } = await signInWithEmailOtp(TEST_EMAIL, supabase);
     const feed = await todayFeed(user.id);
-    expect(feed).toMatchObject({ end: true, mayMiss: false, missing: null });
-    const heard = feed.items.map((item) => (item.kind === 'heard' ? [item.placeId, item.placeName, item.species] : item));
-    // The seed's minutes: newest first. Nothing from Mesa Trail post, which they do not follow.
-    expect(heard).toEqual(
-      ['Cactus Wren', 'Verdin', 'Cactus Wren', 'Vermilion Flycatcher', 'Cactus Wren', 'Verdin', 'Cactus Wren'].map((species) => [
-        WASH,
-        'Cottonwood Wash',
-        species,
-      ]),
-    );
+    expect(feed).toMatchObject({ of: 'followed', end: true, mayMiss: false, missing: null });
+    // Its 7 detections, as 3 rows. Nothing from Mesa Trail post, which they do not follow.
+    expect(feed.items).toHaveLength(3);
+    expect(counts(feed.items)).toEqual(seeded());
+    isNewestFirst(feed.items);
     // Nothing about where, or how sure.
-    expect(Object.keys(feed.items[0]).sort()).toEqual(['at', 'key', 'kind', 'placeId', 'placeName', 'species']);
+    expect(feed.items[0]).toEqual({
+      kind: 'heard',
+      key: expect.any(String),
+      at: expect.any(String),
+      species: expect.any(String),
+      placeId: WASH,
+      placeName: 'Cottonwood Wash',
+      count: expect.any(Number),
+      atLeast: false,
+    });
   });
 
-  test('what the portal does not show is left out, an unchecked voice is not, and nor is one within 7 days', async () => {
+  test('what the portal does not show is not counted, an unchecked voice is, and so is one within 7 days', async () => {
     const { user } = await signInWithEmailOtp(TEST_EMAIL, supabase);
     // The seeded species have no eBird code, so the stack's range gate refuses none of them by itself.
-    const gate = async (key: string, range_status: string) => {
-      const { data, error } = await serviceClient().from('detections').update({ range_status }).eq('id', key.slice('heard '.length)).select('range_status');
+    const gate = async (id: string, range_status: string) => {
+      const { data, error } = await serviceClient().from('detections').update({ range_status }).eq('id', id).select('range_status');
       expect([error, data]).toEqual([null, [{ range_status }]]);
-      return key;
     };
-    const hidden = [
-      await hear('Dog'),
-      await hear('Cactus Wren', { confidence: 0.29 }),
-      await gate(await hear('Mountain Chickadee'), 'quarantined'),
-      await hear('Verdin', { detected_at: daysAgo(7.1) }),
-    ];
-    const shown = [await gate(await hear('Verdin', { confidence: 0.3 }), 'unchecked'), await hear('Verdin', { detected_at: daysAgo(6.9) })];
-    const { items } = await todayFeed(user.id);
-    expect(items).toHaveLength(9);
-    expect(keys(items)).toEqual(expect.arrayContaining(shown));
-    for (const key of hidden) expect(keys(items)).not.toContain(key);
+    await hear('Dog');
+    await hear('Cactus Wren', { confidence: 0.29 });
+    await gate(await hear('Mountain Chickadee'), 'quarantined');
+    await hear('Verdin', { detected_at: daysAgo(7.1) });
+    await gate(await hear('Verdin', { confidence: 0.3 }), 'unchecked');
+    await hear('Verdin', { detected_at: daysAgo(6.9) });
+    expect(counts((await todayFeed(user.id)).items)).toEqual(seeded({ Verdin: 4 }));
   });
 
-  test('more than 50 voices are cut off, and it says so', async () => {
+  test('a count goes past one page of the server', async () => {
     const { user } = await signInWithEmailOtp(TEST_EMAIL, supabase);
-    for (let i = 0; i < 50; i++) await hear('Canyon Towhee');
-    const { items, mayMiss, end } = await todayFeed(user.id);
-    expect([items.length, mayMiss, end]).toEqual([50, true, true]);
-    expect(new Set(items.map((item) => item.kind === 'heard' && item.species))).toEqual(new Set(['Canyon Towhee']));
+    const row = { node_id: WASH, species_name: 'Canyon Towhee', raw_label: 'Canyon Towhee', confidence: 0.8, detected_at: new Date().toISOString() };
+    const { error } = await serviceClient().from('detections').insert(Array.from({ length: 1_010 }, () => row));
+    if (error) throw error;
+    try {
+      const { items, mayMiss } = await todayFeed(user.id);
+      expect(counts(items)).toEqual(seeded({ 'Canyon Towhee': 1_010 }));
+      expect(items[0]).toMatchObject({ species: 'Canyon Towhee', atLeast: false });
+      expect(mayMiss).toBe(false);
+    } finally {
+      const gone = await serviceClient().from('detections').delete().eq('node_id', WASH).eq('species_name', 'Canyon Towhee');
+      if (gone.error) throw gone.error;
+    }
   });
 
-  test('someone who follows nothing has an empty feed that ends', async () => {
+  test("someone who follows nothing sees everyone's Listens, and after a first follow that place", async () => {
     const { user } = await signInWithEmailOtp(`new-${Date.now()}@example.invalid`, supabase);
     newUsers.push(user.id);
-    expect(await todayFeed(user.id)).toEqual({ items: [], end: true, mayMiss: false, missing: null });
+    const feed = await todayFeed(user.id);
+    expect(feed).toEqual(await todayFeed(null));
+    expect(feed.of).toBe('everyone');
+    expect(keys(feed.items)).toEqual(seededListens);
+    await claimHandle(user.id, 'nb' + Date.now().toString(36));
+    await followPlace(MESA, user.id);
+    const followed = await todayFeed(user.id);
+    expect(followed.of).toBe('followed');
+    expect(followed.items).toEqual([expect.objectContaining({ species: 'Verdin', placeName: 'Mesa Trail post', count: 1 })]);
   });
 
   test("another account's follows are not read", async () => {
     const { user } = await signInWithEmailOtp(`new-${Date.now()}@example.invalid`, supabase);
     newUsers.push(user.id);
-    expect((await todayFeed(TEST_USER)).items).toEqual([]);
+    expect((await todayFeed(TEST_USER)).of).toBe('everyone');
   });
 
-  test('two followed places come as one list, each voice with its own place', async () => {
+  test('the same species at two followed places is two rows', async () => {
     const { user } = await signInWithEmailOtp(TEST_EMAIL, supabase);
     const admin = serviceClient();
     try {
       const { error } = await admin.from('journal_follows').insert({ follower_id: user.id, node_id: MESA });
       if (error) throw error;
       const { items } = await todayFeed(user.id);
-      expect(items).toHaveLength(8);
+      expect(items).toHaveLength(4);
+      expect(counts(items)).toEqual(seeded());
       expect(items.filter((item) => item.kind === 'heard' && item.placeId === MESA)).toEqual([
-        expect.objectContaining({ species: 'Verdin', placeName: 'Mesa Trail post' }),
+        expect.objectContaining({ species: 'Verdin', placeName: 'Mesa Trail post', count: 1 }),
       ]);
-      const times = items.map(({ at }) => Date.parse(at));
-      expect(times).toEqual([...times].sort((a, b) => b - a));
+      isNewestFirst(items);
     } finally {
       await admin.from('journal_follows').delete().eq('node_id', MESA);
     }
