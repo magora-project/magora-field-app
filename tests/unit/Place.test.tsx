@@ -563,6 +563,38 @@ describe('following, signed in', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('what was said about the last tap goes once the server says otherwise', async () => {
+    const leaveAndReturn = async () => {
+      await act(async () => router.push('/today'));
+      await act(async () => router.back());
+      await settle();
+    };
+    await open();
+    await press(FOLLOW);
+    await press(UNFOLLOW);
+    // Followed again in the portal.
+    mockData.isFollowing.mockResolvedValueOnce(true);
+    await leaveAndReturn();
+    expect(screen.getByText(FOLLOWING)).toBeTruthy();
+    expect(screen.queryByText('You no longer follow this place.')).toBeNull();
+    // An unfollow that fails here, and is then made in the portal.
+    mockData.unfollowPlace.mockRejectedValueOnce(new ReadError('refused'));
+    mockData.isFollowing.mockResolvedValueOnce(true);
+    await press(UNFOLLOW);
+    expect(screen.getByRole('alert')).toHaveTextContent(/^You still follow/);
+    mockData.isFollowing.mockResolvedValueOnce(false);
+    await leaveAndReturn();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // And a follow that fails here.
+    mockData.followPlace.mockRejectedValueOnce(new ReadError('refused'));
+    await press(FOLLOW);
+    expect(screen.getByRole('alert')).toHaveTextContent(/^You do not follow/);
+    mockData.isFollowing.mockResolvedValueOnce(true);
+    await leaveAndReturn();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(FOLLOWING)).toBeTruthy();
+  });
+
   test('a check that fails is forgotten once one works, and hides nothing that is known', async () => {
     mockData.isFollowing.mockRejectedValueOnce(new ReadError('unreachable'));
     await open();

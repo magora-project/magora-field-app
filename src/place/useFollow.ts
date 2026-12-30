@@ -89,7 +89,13 @@ export function useFollow(nodeId: string, reloadPlace: () => void) {
     const cancel = new AbortController();
     pending.current = cancel;
     isFollowing(nodeId, viewer, cancel.signal).then(
-      (is) => !cancel.signal.aborted && setFollowing(is),
+      (is) => {
+        if (cancel.signal.aborted) return;
+        setFollowing(is);
+        // It can have been changed elsewhere, so what was said about the last tap here may no longer hold.
+        if (is) setStopped(false);
+        setProblem((last) => (last?.what === (is ? 'not-followed' : 'not-unfollowed') ? null : last));
+      },
       // What was known before stays, if anything was.
       (error) => !cancel.signal.aborted && setUnread(problemOf(error)),
     );
