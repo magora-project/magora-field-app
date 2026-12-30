@@ -23,7 +23,7 @@ export type Feed = {
   items: FeedItem[];
   /** There is never a next page. */
   end: true;
-  /** A read was cut off at its limit, so there may be older ones than these. */
+  /** The list was cut off at a limit, so there may be older ones than these. */
   mayMiss: boolean;
   /** Why one of the two public sources could not be read. The items are then of the other alone. */
   missing: ReadProblem | null;
@@ -66,6 +66,8 @@ async function followedFeed(userId: string, cancel?: AbortSignal): Promise<Feed>
     }
     if (follows.length < PLACES_AT_ONCE) break;
   }
+  // The parts can be complete and still be too many together.
+  if (voices.size > LIMIT) mayMiss = true;
   const newest = [...voices.values()].map((voice) => ({ ...voice, at: voice.detected_at })).sort(byNewest);
   const items = newest.slice(0, LIMIT).flatMap((voice): FeedItem[] => {
     const species = nameOf(voice);

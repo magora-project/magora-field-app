@@ -21,7 +21,7 @@ const loadProblem = (problem: TodayProblem) =>
     ? 'Your sign-in could not be checked. Check your connection, then try again.'
     : `Today could not be loaded. ${WHAT_TO_DO[problem]}`;
 
-/** What the end of the list is the end of. `old`: a later try failed. */
+/** What the end of the list is the end of. `old`: a later try failed, and none has worked since. */
 function endLine({ mayMiss, missing }: Feed, signedIn: boolean, old: boolean): string {
   if (old) return 'That is the end of what was loaded before.';
   if (missing) return 'That is the end for now. Some Listens may be missing.';
@@ -62,20 +62,21 @@ function Row({ item, now }: { item: FeedItem; now: number }) {
 export function TodayScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { feed, signedIn, busy, problem, now, reload } = useToday();
+  const { feed, signedIn, busy, problem, old, now, reload } = useToday();
   const items = feed?.items ?? [];
 
   let wrong = '';
   if (problem) wrong = loadProblem(problem) + (items.length ? ' What is shown may be old.' : '');
-  else if (feed?.missing) wrong = `Some Listens may be missing. ${WHAT_TO_DO[feed.missing]}`;
+  else if (feed?.missing && !busy) wrong = `Some Listens may be missing. ${WHAT_TO_DO[feed.missing]}`;
 
   const heading = feed ? (signedIn ? 'Places you follow, last 7 days' : 'Newest Listens, from anyone') : '';
   // Said only of a feed that was just read: an older answer proves nothing about now.
   const quiet = !items.length && !busy && !wrong && !feed?.mayMiss;
   let line = '';
-  if (!items.length && !wrong) {
-    if (busy) line = 'Looking…';
-    else if (quiet) line = 'Quiet so far. Follow a place, or go listen to yours.';
+  // With a good list on the screen, reading it again needs no word.
+  if (busy && !wrong && (!items.length || old || feed?.missing)) line = 'Looking…';
+  else if (!items.length && !wrong) {
+    if (quiet) line = 'Quiet so far. Follow a place, or go listen to yours.';
     else line = 'None of the newest has a voice to show. There may be older ones that do.';
   }
   useAnnounce([wrong, heading && `${heading}.`, line].filter(Boolean).join(' '));
@@ -118,7 +119,7 @@ export function TodayScreen() {
       {items.map((item) => (
         <Row key={item.key} item={item} now={now} />
       ))}
-      {feed && items.length ? <Text style={text}>{endLine(feed, signedIn, problem !== null)}</Text> : null}
+      {feed && items.length ? <Text style={text}>{endLine(feed, signedIn, old)}</Text> : null}
     </ScrollView>
   );
 }

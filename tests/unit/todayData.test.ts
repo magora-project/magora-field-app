@@ -140,6 +140,16 @@ test('many follows are asked for in parts, and the newest 50 of all are given', 
   expect(mayMiss).toBe(true);
 });
 
+test('parts that are each complete, but too many together, are cut off too', async () => {
+  const follows = range(0, 101, (n) => ({ node_id: `p${n}` }));
+  serve({
+    journal_follows: (url) => answer(follows.slice(Number(url.searchParams.get('offset'))).slice(0, 100)),
+    detections: (url) => answer(range(0, 40, (n) => voice(url.searchParams.get('node_id')!.includes('(p0,') ? n : 40 + n))),
+  });
+  const { items, mayMiss } = await todayFeed(USER);
+  expect([items.length, mayMiss]).toEqual([50, true]);
+});
+
 test('a failed read of the follows is not an empty feed', async () => {
   serve({ journal_follows: () => answer({ message: 'no' }, 500) });
   await expect(todayFeed(USER)).rejects.toMatchObject({ problem: 'refused' });

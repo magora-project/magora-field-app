@@ -253,6 +253,42 @@ describe('loading and failing', () => {
   });
 });
 
+describe('trying again', () => {
+  test('over an old list it says that it is looking, and claims nothing yet', async () => {
+    await open();
+    mockFeed.mockRejectedValueOnce(new ReadError('unreachable'));
+    await leaveAndComeBack();
+    const slow = deferred<Feed>();
+    mockFeed.mockReturnValueOnce(slow.promise);
+    await press('Try again');
+    expect(screen.getByText('Looking…')).toBeTruthy();
+    expect(screen.getByText('Verdin')).toBeTruthy();
+    expect(screen.getByText('That is the end of what was loaded before.')).toBeTruthy();
+    await act(async () => slow.resolve(feed([listen(['Elf Owl'])])));
+    expect(screen.queryByText('Looking…')).toBeNull();
+    expect(screen.getByText(/There are no older Listens/)).toBeTruthy();
+  });
+
+  test('over a part of the Listens too', async () => {
+    mockFeed.mockResolvedValueOnce(feed([listen(['Verdin'])], { missing: 'refused' })).mockReturnValueOnce(new Promise(() => {}));
+    await open();
+    await press('Try again');
+    expect(screen.getByText('Looking…')).toBeTruthy();
+    expect(screen.getByText('That is the end for now. Some Listens may be missing.')).toBeTruthy();
+  });
+
+  test('a failure does not come back over a later answer', async () => {
+    mockFeed.mockRejectedValueOnce(new ReadError('refused'));
+    await open();
+    await signedInAs(ANA);
+    await settle();
+    await signedInAs(null);
+    await settle();
+    expect(screen.getByText('Verdin')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('who is looking', () => {
   test('a signed-in person never sees the public feed while their session loads', async () => {
     mockAuth.session = { user: { id: ANA } };

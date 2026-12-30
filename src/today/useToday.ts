@@ -62,6 +62,7 @@ export function useToday() {
         if (cancel.signal.aborted) return;
         setNow(Date.now());
         setAnswer({ turn, account, feed });
+        setFailed(null);
       } catch (error) {
         fail(problemOf(error));
       }
@@ -72,12 +73,15 @@ export function useToday() {
 
   // No `viewer` does not prove that no one is signed in: `accountNow` tells that, above.
   const own = answer && (!viewer || answer.account === viewer) ? answer : null;
+  const failure = failed?.viewer === viewer ? failed : null;
   return {
     feed: own?.feed ?? null,
     signedIn: own !== null && own.account !== null,
     /** The latest try is still under way. */
     busy: own?.turn !== turn,
-    problem: failed?.turn === turn && failed.viewer === viewer ? failed.problem : null,
+    problem: failure?.turn === turn ? failure.problem : null,
+    /** The last try that ended failed, also while the next is under way, so `feed` may be old. */
+    old: failure !== null,
     now,
     reload,
   };
