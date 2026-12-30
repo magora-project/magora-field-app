@@ -3,6 +3,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
 import { readOtpFromMailpit, serviceClient } from '../contract/stack';
+import { front } from './inFront';
 
 const WASH = '20000000-0000-4000-8000-000000000001';
 const NONE = 'You do not follow a place yet.';
@@ -26,7 +27,6 @@ test.afterEach(async () => {
 });
 
 // The screens behind the one in front stay in the page, inert, with the same names in them.
-const front = (page: Page) => page.locator(':not([inert] *)');
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).and(front(page));
 const place = (page: Page) => page.getByRole('link', { name: /^Cottonwood Wash/ }).and(front(page));
 const tab = (page: Page, name: string) => page.getByRole('tab', { name }).or(page.getByRole('link', { name, exact: true })).first();
