@@ -130,9 +130,13 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 ### Journal: my Listens (own rows)
 
 - **Source:** RLS `select own detections` (`supabase/migrations/20260628_listen_phase1_mobile_detections.sql`, `using (auth.uid() = user_id)`); the portal's own-row read in `src/components/ListenModal.jsx` (`supabase.from('mobile_detections').select('*').eq('id', id).single()`). Read at `e835962046587ac7300a9cca733292b4468a2da5`.
-- **Call:** `supabase.from('mobile_detections').select('id, detected_at, lat, lon, status, species, published, habitat_type, canopy_cover, water_present, disturbance_level, observer_notes, insight, range_status, session_id').eq('user_id', userId).order('detected_at', { ascending: false }).limit(100)`, as the signed-in user.
+- **Call:** `supabase.from('mobile_detections').select('id, detected_at, status, species, published, range_status, session_id').eq('user_id', userId).order('detected_at', { ascending: false }).order('id', { ascending: false }).limit(100)`, as the signed-in user. Only what the tab shows: not the position, the habitat columns, `observer_notes` or `insight`.
 - **Response:** the user's own rows only, drafts (`published = false`) and posts alike, newest first. Another user's rows never come back (RLS).
 - **Recordings made in the portal:** a row with a `session_id` belongs to a portal outing. It stays `published = false` even when the outing is posted, so do not call it a draft, and never offer to post it: it would be public twice ("Listens posted from the portal", below).
+- **`session_id` can become null:** deleting an outing on the portal keeps its recordings and clears their `session_id` (`on delete set null`, `20260707_listen_sessions.sql`). They are then ordinary private Listens. Nothing sets it later: an owner may update only `published` (entry 5).
+- **Posting from here (app):** entry 5's update, for the person's own row that is `complete`, not `published`, has no `session_id` and has a voice to show. Then entry 6, as in the Listen tab. A post that got no answer may have worked, so the app reads the list again before it says which.
+- **A posted row that is not public:** with `range_status = 'quarantined'`, or a `status` other than `complete` (an owner can set `published` at any time), `public_mobile_detections` leaves it out. The app says so.
+- **How exact the position was** is not in the row: the app does not send it. So the Journal's consent says that it is not known. The habitat columns are public with the row, so its consent names them too; only the portal fills them in.
 - **Difference from the portal:** the portal's journal (`src/pages/JournalPage.jsx`) reads `public_mobile_detections` by `listener_handle`, so it shows posted Listens only. The app reads the base table under the owner policy, the same table and policy as the Result poll (entry 4); no new backend object. The limit of 100 is JournalPage's.
 
 ### Today and Map: public Listens

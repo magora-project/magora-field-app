@@ -1,5 +1,5 @@
-import { Placeholder } from '../../src/components/Placeholder';
+import { JournalScreen } from '../../src/journal/JournalScreen';
 
 export default function Journal() {
-  return <Placeholder title="Journal" line="Your own recordings will be here." />;
+  return <JournalScreen />;
 }
