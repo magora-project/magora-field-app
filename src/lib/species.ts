@@ -16,3 +16,11 @@ const HIDDEN_KEYWORDS = [
 export function isHiddenSpecies(name: string | null | undefined): boolean {
   return Boolean(name) && HIDDEN_KEYWORDS.some((keyword) => name!.includes(keyword));
 }
+
+/** The names to show of what a Listen heard, each once, the surest first. Empty: it has none, so it is not shown. */
+export function voicesOf(species: HeardSpecies[] | null): string[] {
+  const heard = (species ?? [])
+    .filter((one) => one.confidence >= MIN_CONFIDENCE && !isHiddenSpecies(one.common_name))
+    .sort((a, b) => b.confidence - a.confidence);
+  return [...new Set(heard.map((one) => one.common_name))];
+}
