@@ -210,15 +210,18 @@ function faceOf(flow: Flow): Face {
     case 'still-hearing':
       return {
         title: "Still listening — we'll keep checking",
-        lines: ['The result shows here if you leave this open. Your Listen is saved in your account and is not on the map.'],
-        problem,
+        lines: [
+          `The result shows here if you leave this open. Your Listen is saved in your account and ${flow.maybePublic ? 'may be' : 'is not'} on the map.`,
+        ],
+        // That one asks to post again, which cannot be done here.
+        problem: flow.actionProblem === 'maybe-posted' ? undefined : problem,
         actions: [listenAgain, ...askSignIn, discard],
       };
     case 'not-heard':
       return {
         title: 'We could not hear this one',
         lines: ['Something went wrong while working out who is here. Nothing was posted.'],
-        problem,
+        problem: flow.actionProblem === 'maybe-posted' ? undefined : problem,
         actions: [listenAgain, ...askSignIn, discard],
       };
     case 'result': {
@@ -248,7 +251,9 @@ function faceOf(flow: Flow): Face {
       return {
         title: 'Posted',
         lines: [POSTED_LINE],
-        actions: [listenAgain],
+        // Of a discard that was under way when the Journal posted it.
+        problem: flow.actionProblem === 'not-discarded' ? problem : undefined,
+        actions: flow.actionProblem === 'not-discarded' || flow.acting === 'discarding' ? [listenAgain, discard] : [listenAgain],
       };
     case 'discarded':
       return {
@@ -257,8 +262,9 @@ function faceOf(flow: Flow): Face {
           {
             'never-sent': 'The recording is deleted.',
             deleted: 'This Listen is deleted from your account.',
-            'maybe-sent':
-              'The recording is deleted here. Part of the send may have worked, so a private copy of this Listen or its recording may still be on the server.',
+            'maybe-sent': flow.maybePublic
+              ? 'The recording is deleted here. This Listen may still be in your account, and may be on the map.'
+              : 'The recording is deleted here. Part of the send may have worked, so a private copy of this Listen or its recording may still be on the server.',
           }[step.left],
         ],
         actions: [listenAgain],

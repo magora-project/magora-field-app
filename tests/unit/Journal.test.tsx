@@ -12,7 +12,7 @@ import type { MyListen } from '../../src/data/journal';
 import { ListenError } from '../../src/data/listen';
 import { ReadError } from '../../src/data/read';
 import { consentLines } from '../../src/listen/consent';
-import { onPostNews } from '../../src/listen/postNews';
+import { onPostNews, tellPostNews } from '../../src/listen/postNews';
 
 const ANA = 'ana';
 const BEN = 'ben';
@@ -589,7 +589,8 @@ describe('posting', () => {
     mockData.myListens.mockReturnValue(new Promise(() => {}));
     await press(POST);
     expect(title('This Listen is gone')).toBeTruthy();
-    expect(screen.getByText('It is no longer in your account, so it was not posted. It may have been deleted somewhere else.')).toBeTruthy();
+    // Not whether it was ever public, which is not known.
+    expect(screen.getByText('It is no longer in your account. It may have been deleted somewhere else.')).toBeTruthy();
     await press('Done');
     expect(screen.queryByText('Verdin and 1 other')).toBeNull();
     expect(mockData.fetchInsight).not.toHaveBeenCalled();
@@ -756,9 +757,26 @@ describe('posting', () => {
     expect(screen.queryByText(/not posted/)).toBeNull();
   });
 
+  test.each([
+    ['posted', 'posted', POSTED],
+    ['no answer', 'maybe-posted', 'The last try to post it got no answer, so it may be public. Post it again to be sure.'],
+  ] as const)('a post from the Listen tab that ends while this is open: %s', async (_name, news, line) => {
+    const row = draft();
+    mockData.myListens.mockResolvedValue([row]);
+    await open();
+    expect(screen.getByText(PRIVATE)).toBeTruthy();
+    // Even when it cannot be read again.
+    mockData.myListens.mockRejectedValue(new ReadError('unreachable'));
+    await act(async () => tellPostNews('listen', row.id, news));
+    await settle();
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText(PRIVATE)).toBeNull();
+    expect(mockData.myListens).toHaveBeenCalledTimes(2);
+  });
+
   test('the Listen tab is told what became of a post, and of one posted elsewhere', async () => {
     const news: unknown[] = [];
-    const stop = onPostNews((...one) => news.push(one));
+    const stop = onPostNews('journal', (...one) => news.push(one));
     mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     const { row } = await ask();
     await press(POST);

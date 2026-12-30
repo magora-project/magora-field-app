@@ -9,7 +9,7 @@ import Listen from '../../app/(tabs)/listen';
 import SignIn from '../../app/sign-in';
 import config from '../../app.config';
 import { ListenError, type PollResult } from '../../src/data/listen';
-import { tellPostNews } from '../../src/listen/postNews';
+import { onPostNews, tellPostNews } from '../../src/listen/postNews';
 import type { Recorder } from '../../src/listen/useRecorder';
 
 type Heard = NonNullable<PollResult['species']>[number];
@@ -835,7 +835,7 @@ describe('the result', () => {
 });
 
 describe('posted from the Journal meanwhile', () => {
-  const news = (id: string, what: 'posted' | 'maybe-posted') => act(async () => tellPostNews(id, what));
+  const news = (id: string, what: 'posted' | 'maybe-posted') => act(async () => tellPostNews('journal', id, what));
 
   test('a result that is posted is no longer offered as private', async () => {
     await open();
@@ -871,6 +871,62 @@ describe('posted from the Journal meanwhile', () => {
     await act(async () => answer({ status: 'complete', species: [WREN] }));
     await flush();
     expect(title('Posted')).toBeTruthy();
+  });
+});
+
+describe('posted from the Journal while something else was under way', () => {
+  const news = (what: 'posted' | 'maybe-posted') => act(async () => tellPostNews('journal', 'listen-1', what));
+
+  test('a discard that then fails leaves it posted, and says that the discard is not sure', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' }).mockResolvedValue({ status: 'complete', species: [WREN] });
+    mockData.discardListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no))).mockResolvedValue(undefined);
+    await open();
+    await record();
+    await press('Discard');
+    await news('posted');
+    await act(async () => refuse(new ListenError('no-answer', 'slow')));
+    await act(() => jest.advanceTimersByTimeAsync(31_000));
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('still waiting for the result, it does not say that it is not on the map', async () => {
+    mockData.pollListen.mockResolvedValue({ status: 'timeout' });
+    await open();
+    await record();
+    expect(screen.getByText(/is not on the map/)).toBeTruthy();
+    await news('maybe-posted');
+    expect(screen.getByText(/may be on the map/)).toBeTruthy();
+    expect(screen.queryByText(/is not on the map|Post again/)).toBeNull();
+  });
+
+  test.each(['posted', 'maybe-posted'] as const)('a send whose answer was lost did arrive (%s): its audio goes, and it is not sent again', async (what) => {
+    mockData.sendListen.mockRejectedValue(new Error('lost'));
+    await open();
+    await record();
+    expect(title('Not sent')).toBeTruthy();
+    await news(what);
+    await flush();
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title(what === 'posted' ? 'Posted' : '1 voice at this spot')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('the Journal is told what came of a post here', async () => {
+    const told: unknown[] = [];
+    const stop = onPostNews('listen', (...one) => told.push(one));
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Post to the map');
+    await press('Post to the map');
+    expect(told).toEqual([['listen-1', 'maybe-posted'], ['listen-1', 'posted']]);
+    stop();
   });
 });
 

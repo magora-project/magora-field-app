@@ -23,9 +23,8 @@ const TITLES: Record<Asked['step'], string> = {
 function linesOf({ listen, step }: Asked): string[] {
   if (step === 'posted') return [POSTED_LINE];
   if (step === 'gone') {
-    // After a try that got no answer, it can have been public for a while.
-    const never = listen.tried ? '' : ', so it was not posted';
-    return [`It is no longer in your account${never}. It may have been deleted somewhere else.`];
+    // Not whether it was ever public: an earlier try, or the portal, can have posted it.
+    return ['It is no longer in your account. It may have been deleted somewhere else.'];
   }
   const made = new Date(listen.detected_at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' });
   return [

@@ -17,7 +17,7 @@ import {
 import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
-import { onPostNews } from './postNews';
+import { onPostNews, type PostNews, tellPostNews } from './postNews';
 import type { Machine } from './recorderMachine';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
@@ -71,6 +71,8 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   tried?: boolean;
   /** The row is on the server, and the file is gone. */
   sent?: boolean;
+  /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
+  news?: PostNews;
   /** `advance` is at work on it. */
   busy?: boolean;
 };
@@ -121,9 +123,9 @@ export function useListenFlow() {
   // State updates too late to stop a second tap.
   const inFlight = useRef(false);
 
-  /** Shows `next`, unless the person has moved on from this take. */
+  /** Shows `next`, unless the person has moved on from this take, or it is posted and `next` does not know. */
   const show = useCallback((take: Take, next: Later) => {
-    if (current.current === take) setLater(next);
+    if (current.current === take && (take.news !== 'posted' || next.at === 'posted' || next.at === 'discarded')) setLater(next);
   }, []);
 
   /** Waits for the result of a sent take, for as long as its screen is open. */
@@ -131,7 +133,7 @@ export function useListenFlow() {
     async (take: Take) => {
       show(take, { at: 'hearing' });
       let heard = await pollListen(take.id);
-      while (heard.status === 'timeout' && current.current === take) {
+      while (heard.status === 'timeout' && current.current === take && take.news !== 'posted') {
         show(take, { at: 'still-hearing' });
         await new Promise((resolve) => setTimeout(resolve, CHECK_AGAIN_MS));
         if (current.current !== take) return;
@@ -181,8 +183,8 @@ export function useListenFlow() {
       deleteAudio(take.uri);
     } finally {
       take.busy = false;
-      // Unmounted meanwhile, so nothing can send it any more.
-      if (current.current !== take && !take.sent) deleteAudio(take.uri);
+      // Unmounted meanwhile, so nothing can send it any more. Or posted, so nothing need.
+      if ((current.current !== take || take.news === 'posted') && !take.sent) deleteAudio(take.uri);
     }
     if (current.current === take) await hear(take);
   }, [hear, show]);
@@ -247,18 +249,20 @@ export function useListenFlow() {
   // Posted from the Journal, where this same Listen is, or found there to be posted.
   useEffect(
     () =>
-      onPostNews((id, news) => {
-        if (current.current?.id !== id) return;
-        if (news === 'maybe-posted') {
-          setMaybePublic(true);
-          return setActionProblem(news);
-        }
-        // Nothing still waiting for its result may replace this.
-        if (!inFlight.current) current.current = null;
-        setActionProblem(null);
-        setLater({ at: 'posted' });
+      onPostNews('journal', (id, news) => {
+        const take = current.current;
+        if (take?.id !== id) return;
+        take.news = news;
+        setMaybePublic(true);
+        setActionProblem(news === 'posted' ? null : news);
+        if (news === 'posted') show(take, { at: 'posted' });
+        // In the Journal, so it did arrive, though the answer to the send was lost.
+        if (take.sent || take.busy) return;
+        take.sent = true;
+        deleteAudio(take.uri);
+        if (news !== 'posted') void hear(take);
       }),
-    [],
+    [hear, show],
   );
 
   const start = async () => {
@@ -308,6 +312,7 @@ export function useListenFlow() {
     act('posting', async (take) => {
       try {
         await publishListen(take.id);
+        tellPostNews('listen', take.id, 'posted');
         show(take, { at: 'posted' });
         // The portal keeps an insight only for a posted Listen, so the one shown before was
         // a preview. This one is stored and public. It never rejects.
@@ -321,6 +326,7 @@ export function useListenFlow() {
           if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
           return setActionProblem(account === undefined ? 'session-unread' : 'wrong-account');
         }
+        tellPostNews('listen', take.id, 'maybe-posted');
         setMaybePublic(true);
         setActionProblem('maybe-posted');
       }
