@@ -94,8 +94,15 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
           {header}
         </ScrollView>
       </View>
-      {/* Not drawn at the lowest height, or a screen reader would reach rows no one can see. */}
-      {level === 'peek' ? null : <View style={styles.body}>{children}</View>}
+      {/* Kept while the sheet closes over it, but a screen reader must not reach rows no one can see. */}
+      <View
+        collapsable={false}
+        accessibilityElementsHidden={level === 'peek'}
+        importantForAccessibility={level === 'peek' ? 'no-hide-descendants' : 'auto'}
+        testID="sheet body"
+        style={styles.body}>
+        {children}
+      </View>
     </Animated.View>
   );
 }

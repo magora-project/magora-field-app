@@ -480,7 +480,10 @@ describe('the sheet', () => {
     expect(screen.getByTestId('map')).toBeTruthy();
     await fireEvent.press(less());
     expect(less()).toBeDisabled();
-    expect(screen.queryByText('Cottonwood Wash')).toBeNull();
+    // The rows are still there, so that they do not vanish as the sheet goes down, but out of reach.
+    const body = screen.getByTestId('sheet body', { includeHiddenElements: true });
+    expect(body.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' });
+    expect(screen.queryByRole('button', { name: /Cottonwood Wash/ })).toBeNull();
     expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
     await fireEvent.press(more());
     expect(screen.getByText('Cottonwood Wash')).toBeTruthy();
