@@ -335,6 +335,15 @@ describe('who is looking', () => {
     expect(screen.getByText('Elf Owl')).toBeTruthy();
   });
 
+  test('nor while the next session is still being read', async () => {
+    mockAuth.session = { user: { id: ANA } };
+    await open();
+    mockAuth.getSession.mockReturnValue(new Promise(() => {}));
+    await signedInAs(BEN);
+    expect(screen.queryByText("ana's wren")).toBeNull();
+    expect(screen.getByText('Looking…')).toBeTruthy();
+  });
+
   test('nor when it arrives late', async () => {
     mockAuth.session = { user: { id: ANA } };
     const late = deferred<Feed>();
@@ -401,6 +410,20 @@ describe('keeping up', () => {
     expect(screen.getByText('Elf Owl')).toBeTruthy();
     await act(async () => slow.resolve(feed([listen(['Verdin'])])));
     expect(screen.queryByText('Elf Owl')).toBeNull();
+  });
+
+  test('reading a good list again says nothing, and an empty one is not called quiet meanwhile', async () => {
+    await open();
+    mockFeed.mockReturnValueOnce(new Promise(() => {}));
+    await leaveAndComeBack();
+    expect(screen.queryByText('Looking…')).toBeNull();
+    mockFeed.mockResolvedValueOnce(feed([])).mockReturnValueOnce(new Promise(() => {}));
+    await leaveAndComeBack();
+    expect(screen.getByRole('button', { name: 'Go listen' })).toBeTruthy();
+    await leaveAndComeBack();
+    expect(screen.getByText('Looking…')).toBeTruthy();
+    expect(screen.queryByText(QUIET)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Go listen' })).toBeNull();
   });
 
   test('times do not go stale while it stays open, and nothing is read or said for it', async () => {
