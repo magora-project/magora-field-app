@@ -3,6 +3,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
 import { resetListens } from '../contract/stack';
+import { inFront } from './inFront';
 
 test.beforeEach(() => resetListens());
 
@@ -11,9 +12,6 @@ async function openMap(page: Page) {
   await page.goto('/');
   await page.getByRole('tab', { name: 'Map' }).or(page.getByRole('link', { name: 'Map' })).first().click();
 }
-
-/** On this screen: the Today tab stays in the page behind it, with some of the same names. */
-const shown = (page: Page, text: string) => page.getByText(text).filter({ visible: true });
 
 test('map list on web', async ({ page }) => {
   const reads: string[] = [];
@@ -30,12 +28,13 @@ test('map list on web', async ({ page }) => {
   });
 
   await page.goto('/');
+  // Loaded first, because it stays in the page behind the map.
   await expect(page.getByText('Canyon Towhee')).toBeVisible();
   await page.getByRole('tab', { name: 'Map' }).or(page.getByRole('link', { name: 'Map' })).first().click();
   await expect(page.getByText('3 places, 6 Listens')).toBeVisible();
   for (const place of ['Cottonwood Wash', 'Mesa Trail post', 'Spruce Gulch post']) await expect(page.getByText(place)).toBeVisible();
-  await expect(shown(page, 'Canyon Towhee')).toBeVisible();
-  await expect(shown(page, '@fieldtest').first()).toBeVisible();
+  await expect(inFront(page, 'Canyon Towhee')).toBeVisible();
+  await expect(inFront(page, '@fieldtest').first()).toBeVisible();
   expect([...new Set(reads)].sort()).toEqual(['nodes', 'public_listen_sessions', 'public_mobile_detections']);
   expect(located).toBe(false);
 });

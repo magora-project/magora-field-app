@@ -19,6 +19,7 @@ import {
   TEST_LAT,
   TEST_LON,
 } from '../contract/stack';
+import { inFront } from './inFront';
 
 const TAKE_MS = 16_000;
 const LOOPBACK = ['localhost', '127.0.0.1'];
@@ -93,8 +94,7 @@ test('listen loop on web', async ({ page }) => {
   await signIn(page);
 
   await expect(page.getByRole('heading', { name: '1 voice at this spot' })).toBeVisible({ timeout: 20_000 });
-  // The Today tab stays in the page behind this one, with the same name in it.
-  await expect(page.getByText('Cactus Wren').filter({ visible: true })).toBeVisible();
+  await expect(inFront(page, 'Cactus Wren')).toBeVisible();
   await expect(page.getByText('The wash is busy this morning.')).toBeVisible();
 
   const [row, ...others] = await madeListens();
