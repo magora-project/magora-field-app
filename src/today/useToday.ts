@@ -71,8 +71,9 @@ export function useToday() {
     return () => cancel.abort();
   }, [turn, viewer]);
 
-  // No `viewer` does not prove that no one is signed in: `accountNow` tells that, above.
-  const own = answer && (!viewer || answer.account === viewer) ? answer : null;
+  // At once when it changes, before `accountNow` has answered. No `viewer` alone does not make
+  // the feed the public one: `accountNow` decides that, above.
+  const own = answer?.account === viewer ? answer : null;
   const failure = failed?.viewer === viewer ? failed : null;
   return {
     feed: own?.feed ?? null,

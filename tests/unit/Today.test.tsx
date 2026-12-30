@@ -299,6 +299,8 @@ describe('who is looking', () => {
     expect(screen.getByText('Looking…')).toBeTruthy();
     expect(mockFeed).not.toHaveBeenCalled();
     await act(async () => stored.resolve({ data: { session: mockAuth.session }, error: null }));
+    // supabase-js tells the app of a session it has loaded, too.
+    await signedInAs(ANA);
     await settle();
     expect(screen.getByText("ana's wren")).toBeTruthy();
     expect(mockFeed.mock.calls.every(([id]) => id === ANA)).toBe(true);
@@ -340,6 +342,15 @@ describe('who is looking', () => {
     await open();
     mockAuth.getSession.mockReturnValue(new Promise(() => {}));
     await signedInAs(BEN);
+    expect(screen.queryByText("ana's wren")).toBeNull();
+    expect(screen.getByText('Looking…')).toBeTruthy();
+  });
+
+  test('nor does no one, after signing out, while that is still being checked', async () => {
+    mockAuth.session = { user: { id: ANA } };
+    await open();
+    mockAuth.getSession.mockReturnValue(new Promise(() => {}));
+    await signedInAs(null);
     expect(screen.queryByText("ana's wren")).toBeNull();
     expect(screen.getByText('Looking…')).toBeTruthy();
   });
