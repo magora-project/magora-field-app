@@ -1,5 +1,5 @@
-import { Placeholder } from '../../src/components/Placeholder';
+import { TodayScreen } from '../../src/today/TodayScreen';
 
 export default function Today() {
-  return <Placeholder title="Today" line="What to listen for today will be here." />;
+  return <TodayScreen />;
 }

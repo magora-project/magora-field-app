@@ -11,7 +11,7 @@ import {
 } from '../data/map';
 import { problemOf, type ReadProblem } from '../data/read';
 import { type BBox, coversBox, inBox, type LatLon, WORLD } from '../lib/geo';
-import { isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
+import { voicesOf } from '../lib/species';
 
 export const LISTEN_DAYS = 30;
 // A map being moved settles many times: only the place it rests at is worth a read.
@@ -34,11 +34,8 @@ type Turn = { turn: number };
 type Row = Omit<MapListen, 'voices' | 'handle'> & Pick<PublicListen, 'species' | 'listener_handle'>;
 
 function toMapListen({ id, lat, lon, at, spots, species, listener_handle }: Row): MapListen | null {
-  const heard = (species ?? [])
-    .filter((one) => one.confidence >= MIN_CONFIDENCE && !isHiddenSpecies(one.common_name))
-    .sort((a, b) => b.confidence - a.confidence);
-  if (!heard.length) return null;
-  return { id, lat, lon, at, spots, voices: [...new Set(heard.map((one) => one.common_name))], handle: listener_handle };
+  const voices = voicesOf(species);
+  return voices.length ? { id, lat, lon, at, spots, voices, handle: listener_handle } : null;
 }
 
 type ReadNewest<T> = (box: BBox, sinceIso: string, cancel: AbortSignal) => Promise<T[]>;

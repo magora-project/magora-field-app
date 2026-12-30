@@ -26,13 +26,13 @@ export function placeLine({ habitat_type, elevation_m, elevation_unit, is_active
     .join(' · ');
 }
 
-export function listenTitle({ voices }: MapListen): string {
+export function listenTitle({ voices }: Pick<MapListen, 'voices'>): string {
   const others = voices.length - 1;
   return others ? `${voices[0]} and ${count(others, 'other')}` : voices[0];
 }
 
-export const listenLine = ({ at, spots, handle }: MapListen) =>
-  ['Listen', spots > 1 ? `${spots} spots` : null, ago(at), handle ? `@${handle}` : null].filter(Boolean).join(' · ');
+export const listenLine = ({ at, spots, handle }: Pick<MapListen, 'at' | 'spots' | 'handle'>, now?: number) =>
+  ['Listen', spots > 1 ? `${spots} spots` : null, ago(at, now), handle ? `@${handle}` : null].filter(Boolean).join(' · ');
 
 /** For a section with no rows. */
 export function emptyLine(what: 'places' | 'listens', data: MapData): string | null {

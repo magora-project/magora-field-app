@@ -1,7 +1,14 @@
 import { renderRouter, screen } from 'expo-router/testing-library';
 
-// The sign-in route builds the Supabase client, which needs a configured stack.
-jest.mock('../../src/lib/supabase', () => ({ supabase: { auth: {} } }));
+// The client needs a configured stack. No one is signed in, and nothing answers.
+jest.mock('../../src/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      getSession: () => new Promise(() => {}),
+    },
+  },
+}));
 
 test('launch URL lands on Today', async () => {
   const app = await renderRouter('./app', { initialUrl: '/' });
