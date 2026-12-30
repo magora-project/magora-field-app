@@ -562,7 +562,7 @@ test('on Android a map that is not ready is never asked for its area, nor moved'
   mockHasKey = true;
   holdMap(true);
   await open();
-  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await moveTo(BIG_BEND);
   await layout('map space', 500);
   await tick(200);
   expect(screen.queryByRole('button', { name: /Cottonwood Wash/ })).toBeNull();
