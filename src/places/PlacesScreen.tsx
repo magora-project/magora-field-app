@@ -34,7 +34,9 @@ export function PlacesScreen() {
   // With a good list on the screen, reading it again needs no word.
   else if (busy && !wrong && (old || !rows.length)) line = 'Looking…';
   else if (!wrong) line = `You follow ${rows.length} ${rows.length === 1 ? 'place' : 'places'}.`;
-  useAnnounce([wrong, line].filter(Boolean).join(' '));
+  // The count stays on the screen while it is read again, but it is said only once it is sure.
+  const unsure = busy && !old && rows.length > 0;
+  useAnnounce(unsure ? '' : [wrong, line].filter(Boolean).join(' '));
 
   return (
     <FlatList

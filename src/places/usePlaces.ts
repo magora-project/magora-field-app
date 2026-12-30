@@ -22,14 +22,22 @@ export function usePlaces() {
   const viewer = useSession()?.user.id ?? null;
   // Goes up when it must be read again. 0: not opened yet.
   const [turn, setTurn] = useState(0);
-  const reload = useCallback(() => setTurn((last) => last + 1), []);
+  /** Another screen is, or just was, in front, where a follow can have been made or stopped. */
+  const [away, setAway] = useState(false);
+  const reload = useCallback(() => {
+    setAway(false);
+    setTurn((last) => last + 1);
+  }, []);
   useFocusEffect(
     useCallback(() => {
       reload();
       const front = AppState.addEventListener('change', (state) => {
         if (state === 'active') reload();
       });
-      return () => front.remove();
+      return () => {
+        front.remove();
+        setAway(true);
+      };
     }, [reload]),
   );
 
@@ -73,9 +81,9 @@ export function usePlaces() {
     places,
     /** Asked and answered. That `useSession` names no one does not mean this. */
     signedOut,
-    /** The latest try is still under way. */
-    busy: !(places || signedOut) || answer?.turn !== turn,
-    problem: failure?.turn === turn ? failure.problem : null,
+    /** The latest try is still under way, or about to start. */
+    busy: away || !(places || signedOut) || answer?.turn !== turn,
+    problem: !away && failure?.turn === turn ? failure.problem : null,
     /** The last try that ended failed, also while the next is under way, so the rest may be old. */
     old: failure !== null,
     reload,

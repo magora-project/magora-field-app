@@ -17,7 +17,10 @@ test.afterEach(async () => {
   for (let page = 1; ; page++) {
     const { data, error } = await auth.admin.listUsers({ page, perPage: 100 });
     if (error) throw error;
-    for (const user of data.users.filter((one) => one.email === email)) await auth.admin.deleteUser(user.id);
+    for (const user of data.users.filter((one) => one.email === email)) {
+      const deleted = await auth.admin.deleteUser(user.id);
+      if (deleted.error) throw deleted.error;
+    }
     if (data.users.length < 100) return;
   }
 });

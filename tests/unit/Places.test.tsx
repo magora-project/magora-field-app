@@ -432,6 +432,24 @@ describe('keeping up', () => {
     expect(screen.getByText('Mesa Trail post')).toBeTruthy();
   });
 
+  test('on return nothing old is said, only what is true by then', async () => {
+    mockPlaces.mockResolvedValueOnce([]);
+    await open();
+    announce.mockClear();
+    await leaveAndComeBack();
+    expect(announce.mock.calls).toEqual([[LOOKING], ['You follow 1 place.']]);
+    announce.mockClear();
+    mockPlaces.mockResolvedValueOnce([]);
+    await leaveAndComeBack();
+    expect(announce.mock.calls).toEqual([[NONE]]);
+    // Nor an old problem.
+    mockPlaces.mockRejectedValueOnce(new ReadError('refused'));
+    await leaveAndComeBack();
+    announce.mockClear();
+    await leaveAndComeBack();
+    expect(announce.mock.calls).toEqual([[LOOKING], ['You follow 1 place.']]);
+  });
+
   test('it is read again when the app comes to the front, keeps the list meanwhile, and says nothing', async () => {
     await open();
     announce.mockClear();
