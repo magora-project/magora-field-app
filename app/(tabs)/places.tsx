@@ -1,5 +1,5 @@
-import { Placeholder } from '../../src/components/Placeholder';
+import { PlacesScreen } from '../../src/places/PlacesScreen';
 
 export default function Places() {
-  return <Placeholder title="Places" line="Places to listen will be here." />;
+  return <PlacesScreen />;
 }

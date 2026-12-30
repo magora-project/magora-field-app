@@ -14,7 +14,7 @@ import { useColors } from '../theme/useColors';
 import { type FollowProblem, useFollow } from './useFollow';
 import { type PlaceProblem, usePlace } from './usePlace';
 
-const WHAT_TO_DO: Record<ReadProblem, string> = {
+export const WHAT_TO_DO: Record<ReadProblem, string> = {
   unreachable: 'Check your connection, then try again.',
   refused: 'Magora had a problem. Try again in a while.',
 };
