@@ -103,7 +103,7 @@ function deferred<T>() {
 }
 
 const QUIET = 'Quiet so far. Follow a place, or go listen to yours.';
-const FOLLOWED = 'Heard at places you follow, last 7 days';
+const FOLLOWED = 'Places you follow, last 7 days';
 const PUBLIC = 'Newest Listens, from anyone';
 const UNREAD = 'Your sign-in could not be checked. Check your connection, then try again.';
 
@@ -186,14 +186,14 @@ describe('what it shows', () => {
   });
 
   test.each([
-    ['refused', 'Some Listens could not be loaded. Magora had a problem. Try again in a while.'],
-    ['unreachable', 'Some Listens could not be loaded. Check your connection, then try again.'],
+    ['refused', 'Some Listens may be missing. Magora had a problem. Try again in a while.'],
+    ['unreachable', 'Some Listens may be missing. Check your connection, then try again.'],
   ] as const)('one source is missing (%s): it says so and shows the rest', async (missing, message) => {
     mockFeed.mockResolvedValueOnce(feed([listen(['Verdin'])], { missing }));
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(message);
     expect(screen.getByText('Verdin')).toBeTruthy();
-    expect(screen.getByText('That is the end for now. Some Listens are missing.')).toBeTruthy();
+    expect(screen.getByText('That is the end for now. Some Listens may be missing.')).toBeTruthy();
     await press('Try again');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('That is the end. There are no older Listens to show.')).toBeTruthy();

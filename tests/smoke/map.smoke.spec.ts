@@ -12,6 +12,9 @@ async function openMap(page: Page) {
   await page.getByRole('tab', { name: 'Map' }).or(page.getByRole('link', { name: 'Map' })).first().click();
 }
 
+/** On this screen: the Today tab stays in the page behind it, with some of the same names. */
+const shown = (page: Page, text: string) => page.getByText(text).filter({ visible: true });
+
 test('map list on web', async ({ page }) => {
   const reads: string[] = [];
   let located = false;
@@ -26,11 +29,13 @@ test('map list on web', async ({ page }) => {
     if (pathname.startsWith('/rest/v1/')) reads.push(pathname.slice('/rest/v1/'.length));
   });
 
-  await openMap(page);
+  await page.goto('/');
+  await expect(page.getByText('Canyon Towhee')).toBeVisible();
+  await page.getByRole('tab', { name: 'Map' }).or(page.getByRole('link', { name: 'Map' })).first().click();
   await expect(page.getByText('3 places, 6 Listens')).toBeVisible();
   for (const place of ['Cottonwood Wash', 'Mesa Trail post', 'Spruce Gulch post']) await expect(page.getByText(place)).toBeVisible();
-  await expect(page.getByText('Canyon Towhee')).toBeVisible();
-  await expect(page.getByText('@fieldtest').first()).toBeVisible();
+  await expect(shown(page, 'Canyon Towhee')).toBeVisible();
+  await expect(shown(page, '@fieldtest').first()).toBeVisible();
   expect([...new Set(reads)].sort()).toEqual(['nodes', 'public_listen_sessions', 'public_mobile_detections']);
   expect(located).toBe(false);
 });

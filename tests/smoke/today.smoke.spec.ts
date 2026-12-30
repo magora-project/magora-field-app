@@ -44,7 +44,7 @@ test('Today says when it cannot load, or only in part, and recovers', async ({ p
   await page.unroute(backend);
   await page.route(sessions, (route) => route.fulfill({ status: 500, json: { message: 'no' } }));
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Some Listens could not be loaded. Magora had a problem. Try again in a while.');
+  await expect(page.getByRole('alert')).toHaveText('Some Listens may be missing. Magora had a problem. Try again in a while.');
   await expect(page.getByText('Canyon Towhee')).toBeVisible();
   await expect(page.getByText(END)).toHaveCount(0);
   await page.unroute(sessions);
@@ -69,7 +69,7 @@ test('signed in: who was heard at the place they follow, and back from its page'
     if (pathname.startsWith('/rest/v1/public_')) reads.push(pathname);
   });
   await openSignedIn(page);
-  await expect(page.getByRole('heading', { name: 'Heard at places you follow, last 7 days' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Places you follow, last 7 days' })).toBeVisible();
   await expect(page.getByRole('link', { name: /at Cottonwood Wash/ })).toHaveCount(7);
   await expect(page.getByText('That is the end of the last 7 days.')).toBeVisible();
   // The public feed was never even asked for.

@@ -93,7 +93,8 @@ test('listen loop on web', async ({ page }) => {
   await signIn(page);
 
   await expect(page.getByRole('heading', { name: '1 voice at this spot' })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText('Cactus Wren')).toBeVisible();
+  // The Today tab stays in the page behind this one, with the same name in it.
+  await expect(page.getByText('Cactus Wren').filter({ visible: true })).toBeVisible();
   await expect(page.getByText('The wash is busy this morning.')).toBeVisible();
 
   const [row, ...others] = await madeListens();
