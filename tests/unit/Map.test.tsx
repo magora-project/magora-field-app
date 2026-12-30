@@ -8,13 +8,13 @@ import * as maps from 'react-native-maps';
 
 import { MapError, type Node, type PublicListen, type PublicSession } from '../../src/data/map';
 import { type BBox, type Region, WORLD } from '../../src/lib/geo';
-import { levelAt, sheetHeights } from '../../src/map/MapSheet';
+import { levelAt, refuse, sheetHeights } from '../../src/map/MapSheet';
 import { MapScreen } from '../../src/map/MapScreen';
 import { ago } from '../../src/map/words';
 
 const { MapScreen: WebScreen } = jest.requireActual<typeof import('../../src/map/MapScreen')>('../../src/map/MapScreen.web');
 // From __mocks__/react-native-maps.tsx.
-const { animateToRegion, getMapBoundaries } = maps as unknown as Record<'animateToRegion' | 'getMapBoundaries', jest.Mock>;
+const { animateToRegion, getMapBoundaries, holdMap } = maps as unknown as Record<'animateToRegion' | 'getMapBoundaries' | 'holdMap', jest.Mock>;
 
 const mockNodes = jest.fn();
 const mockListens = jest.fn();
@@ -108,6 +108,8 @@ async function leaveAndReturn() {
 beforeEach(() => {
   jest.useFakeTimers();
   animateToRegion.mockReset();
+  getMapBoundaries.mockReset();
+  holdMap(false);
   mockNodes.mockReset().mockResolvedValue([WASH, GULCH]);
   mockSessions.mockReset().mockResolvedValue([]);
   mockListens.mockReset().mockResolvedValue([listen('a', 29.25, -103.25)]);
@@ -308,6 +310,46 @@ describe('more Listens than one answer holds', () => {
   });
 });
 
+describe('showing every pin', () => {
+  test('"Show all" after a first load that failed waits for the new answer', async () => {
+    mockListens.mockRejectedValueOnce(new MapError('unreachable'));
+    await open();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    await moveTo(BIG_BEND);
+    await tick(400);
+    expect(screen.queryByRole('alert')).toBeNull();
+    const reads = holdListens();
+    animateToRegion.mockReset();
+    await press('Show all');
+    await tick();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(animateToRegion).not.toHaveBeenCalled();
+    await act(async () => reads[0].resolve([listen('far', -40, 170)]));
+    expect(animateToRegion).toHaveBeenCalledTimes(1);
+    expect(animateToRegion.mock.calls[0][0].latitudeDelta).toBeGreaterThan(70);
+  });
+
+  test('a load that failed in part is shown, and all of it once the rest loads', async () => {
+    mockNodes.mockRejectedValueOnce(new MapError('unreachable'));
+    await open();
+    expect(animateToRegion.mock.lastCall![0].latitudeDelta).toBe(0.2);
+    await press('Try again');
+    await tick();
+    expect(animateToRegion.mock.lastCall![0].latitudeDelta).toBeGreaterThan(10);
+  });
+
+  test('does not pull the map from under a finger that is moving it', async () => {
+    const reads = holdListens();
+    await open();
+    await fireEvent(screen.getByTestId('map space'), 'touchStart');
+    await act(() => screen.getByTestId('map').props.onRegionChangeStart(BIG_BEND));
+    await act(async () => reads[0].resolve([]));
+    expect(animateToRegion).not.toHaveBeenCalled();
+    await reported(BIG_BEND);
+    expect(screen.getByText('Other places')).toBeTruthy();
+  });
+});
+
 describe('Listens posted from the portal', () => {
   test('are shown with the rest, the newest first, by the same rules', async () => {
     mockSessions.mockResolvedValue([
@@ -315,7 +357,10 @@ describe('Listens posted from the portal', () => {
       session('a', 29.26, -103.26, { capture_count: 3 }),
       session('hidden', 29.26, -103.26, { species: [heard('Dog'), heard('House Finch', 0.2)] }),
     ]);
+    // React says so when two pins or rows share a key.
+    const complaints = jest.spyOn(console, 'error');
     await open();
+    expect(complaints).not.toHaveBeenCalled();
     expect(screen.getByText('2 places, 2 Listens')).toBeTruthy();
     expect(screen.getByText('Listen · 3 spots · 1d ago')).toBeTruthy();
     const titles = screen.getAllByText(/^(Verdin|Cactus Wren)$/).map((text) => text.props.children);
@@ -334,15 +379,24 @@ describe('Listens posted from the portal', () => {
   });
 
   test.each([
-    ['them', mockSessions, 'Cactus Wren'],
-    ['the others', mockListens, 'Verdin'],
-  ])('when %s fail to load, the rest is not given as everything', async (_name, failing, shown) => {
+    ['them', 'refused', mockSessions, 'Cactus Wren'],
+    ['them', 'unreachable', mockSessions, 'Cactus Wren'],
+    ['the others', 'refused', mockListens, 'Verdin'],
+    ['the others', 'unreachable', mockListens, 'Verdin'],
+  ] as const)('when %s fail to load (%s), the rest is not given as everything', async (_name, problem, failing, shown) => {
     mockSessions.mockResolvedValue([session('s', 29.26, -103.26)]);
-    failing.mockReset().mockRejectedValue(new MapError('refused'));
+    failing.mockReset().mockRejectedValue(new MapError(problem));
     await open();
     expect(screen.getByText(shown)).toBeTruthy();
     expect(screen.getByRole('alert')).toHaveTextContent(/^Listens could not be loaded\..* may be old or incomplete\.$/);
     expect(screen.getByText('2 places')).toBeTruthy();
+  });
+
+  test('a server that answered one of the two is not called a bad connection', async () => {
+    mockListens.mockRejectedValue(new MapError('unreachable'));
+    mockSessions.mockRejectedValue(new MapError('refused'));
+    await open();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Magora had a problem/);
   });
 
   test('nothing is called empty until both have answered', async () => {
@@ -442,7 +496,10 @@ describe('the sheet', () => {
   test('its text scrolls when there is too much, and then only the grip drags the sheet', async () => {
     await open();
     await layout('room', 700);
-    const drags = (testID: string) => 'onMoveShouldSetResponder' in screen.getByTestId(testID).props;
+    // Every view that can hold a drag keeps its handlers, so that a drag under way always ends.
+    for (const testID of ['sheet header', 'sheet grip']) expect(screen.getByTestId(testID).props.onResponderRelease).toBeTruthy();
+    const refuses = (testID: string) => screen.getByTestId(testID).props.onMoveShouldSetResponder === refuse;
+    const drags = (testID: string) => !refuses(testID);
     const tall = (height: number) => act(() => screen.getByTestId('sheet status').props.onContentSizeChange(400, height));
     await tall(180);
     expect([drags('sheet header'), drags('sheet grip')]).toEqual([true, false]);
@@ -498,6 +555,20 @@ describe('a build with no Google key', () => {
     await open();
     expect(screen.getByTestId('map')).toBeTruthy();
   });
+});
+
+test('on Android a map that is not ready is never asked for its area, nor moved', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  mockHasKey = true;
+  holdMap(true);
+  await open();
+  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await layout('map space', 500);
+  await tick(200);
+  expect(screen.queryByRole('button', { name: /Cottonwood Wash/ })).toBeNull();
+  mockHasKey = null;
+  expect(getMapBoundaries).not.toHaveBeenCalled();
+  expect(animateToRegion).not.toHaveBeenCalled();
 });
 
 test('on Android a change of size asks the map for its new area', async () => {

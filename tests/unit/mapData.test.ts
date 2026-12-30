@@ -2,7 +2,7 @@
 // holds, and answers that are errors or never come. The Supabase client is real.
 import { createClient } from '@supabase/supabase-js';
 
-import { LISTEN_LIMIT, listedNodes, recentPublicListens } from '../../src/data/map';
+import { LISTEN_LIMIT, listedNodes, recentPublicListens, recentPublicSessions } from '../../src/data/map';
 import { WORLD } from '../../src/lib/geo';
 
 const mockFetch = jest.fn();
@@ -49,6 +49,17 @@ test('no more than the contract number of Listens is asked for, from the public 
   await recentPublicListens(WORLD, '2026-12-01T00:00:00.000Z');
   expect(asked(0).pathname).toBe('/rest/v1/public_mobile_detections');
   expect(asked(0).searchParams.get('limit')).toBe(String(LISTEN_LIMIT));
+});
+
+test('sessions are asked for in the same way, from their own public view', async () => {
+  mockFetch.mockResolvedValueOnce(answer([]));
+  await recentPublicSessions(WORLD, '2026-12-01T00:00:00.000Z');
+  const { pathname, searchParams } = asked(0);
+  expect(pathname).toBe('/rest/v1/public_listen_sessions');
+  expect(searchParams.get('select')).toBe('id,started_at,lat,lon,species,listener_handle,capture_count');
+  expect(searchParams.get('started_at')).toBe('gte.2026-12-01T00:00:00.000Z');
+  expect(searchParams.get('order')).toBe('started_at.desc');
+  expect(searchParams.get('limit')).toBe(String(LISTEN_LIMIT));
 });
 
 test('no connection is not the same as an error answer, and neither is tried again', async () => {

@@ -62,10 +62,11 @@ export function MapScreen() {
     if (!ready || !settled || !toFit.current) return;
     const region = regionAround([...places, ...listens]);
     if (!region) return;
-    toFit.current = false;
+    // With a part missing, it is done again once that loads.
+    toFit.current = Boolean(placesReading.problem || listensReading.problem);
     steered.current = false;
     map.current?.animateToRegion(region);
-    // `places` and `listens` do not change once settled.
+    // What it reads does not change once settled.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, settled, fits]);
   const showAll = () => {
@@ -89,10 +90,13 @@ export function MapScreen() {
   const steer = () => {
     steered.current = true;
   };
+  const moving = () => {
+    if (steered.current) toFit.current = false;
+  };
   // Google's map does not report the new area when only its size changes.
   const resized = () => {
     // Asked before it is ready, Google's map crashes the app.
-    if (Platform.OS !== 'android' || !ready || !steered.current) return;
+    if (Platform.OS !== 'android' || !ready || !steered.current || toFit.current) return;
     setTimeout(async () => {
       const edges = await map.current?.getMapBoundaries().catch(() => null);
       if (!edges || !steered.current) return;
@@ -150,6 +154,7 @@ export function MapScreen() {
               userInterfaceStyle="light"
               toolbarEnabled={false}
               onMapReady={() => setReady(true)}
+              onRegionChangeStart={moving}
               onRegionChangeComplete={moved}>
               {places.map((at) => (
                 <Marker

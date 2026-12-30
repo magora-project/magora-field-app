@@ -26,6 +26,8 @@ export function levelAt(height: number, heights: Heights): Level {
   return LEVELS.reduce((best, level) => (Math.abs(heights[level] - height) < Math.abs(heights[best] - height) ? level : best));
 }
 
+export const refuse = () => false;
+
 type Props = {
   level: Level;
   heights: Heights;
@@ -76,10 +78,12 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
       <View
         testID="sheet header"
         // Not when the text scrolls: one drag cannot do both. The grip still moves the sheet.
-        {...(scrolls ? {} : drag.pan.panHandlers)}
+        // Both keep the other handlers, or a drag under way at a change would never end.
+        {...drag.pan.panHandlers}
+        {...(scrolls ? { onMoveShouldSetResponder: refuse } : {})}
         onLayout={({ nativeEvent }) => onHeaderHeight(Math.ceil(nativeEvent.layout.height))}
         style={styles.header}>
-        <View testID="sheet grip" {...(scrolls ? drag.pan.panHandlers : {})} style={styles.hold}>
+        <View testID="sheet grip" {...drag.pan.panHandlers} {...(scrolls ? {} : { onMoveShouldSetResponder: refuse })} style={styles.hold}>
           <View style={[styles.grip, { backgroundColor: colors.primary }]} />
         </View>
         <ScrollView

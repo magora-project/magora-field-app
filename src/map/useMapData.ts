@@ -69,6 +69,8 @@ function useNewest<T extends LatLon>(read: ReadNewest<T>, area: BBox, turn: numb
     return () => {
       clearTimeout(timer);
       cancel.abort();
+      // Or it would count again when the same area, such as the whole world, is asked for again.
+      setFailed(null);
     };
   }, [read, area, turn, fresh]);
 

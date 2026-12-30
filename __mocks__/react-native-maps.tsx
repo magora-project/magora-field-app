@@ -5,11 +5,19 @@ import { View } from 'react-native';
 export const animateToRegion = jest.fn();
 export const getMapBoundaries = jest.fn();
 
+let held = false;
+/** While held, a map never says that it is ready. */
+export const holdMap = (hold: boolean) => {
+  held = hold;
+};
+
 type MapProps = PropsWithChildren<{ ref?: Ref<unknown>; onMapReady?: () => void }>;
 
 export default function MapView({ ref, onMapReady, children, ...props }: MapProps) {
   useImperativeHandle(ref, () => ({ animateToRegion, getMapBoundaries }));
-  useEffect(() => onMapReady?.(), [onMapReady]);
+  useEffect(() => {
+    if (!held) onMapReady?.();
+  }, [onMapReady]);
   return (
     <View testID="map" {...props}>
       {children}
