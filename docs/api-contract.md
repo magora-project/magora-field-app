@@ -125,7 +125,7 @@ What the field app calls, one entry per row of spec §3 (`docs/superpowers/specs
 - **App, one row per species and place:** with how many times it was heard in the 7 days, counting each `id` once, and when it was last heard; the 50 last heard are kept. If the 5 pages were not enough, the count is said as "at least", and the list stops where that read was cut off, for every place. The feed says so then, and when there were more than 50 rows. A deviation from the plan as reviewed, approved by David on 2026-12-30.
 - **On the portal, one card per species:** `buildFeedItems` (`dedupedDetections`) keeps the newest detection of each species over all followed places, and drops the rest, with no count for the place. In the app a species heard at two followed places is two rows.
 - **No follows (app):** when the first part of the follows was read and is empty, the feed is the public one below, and says that it is from everyone. A failed read is a failure, and a followed place where no one was heard is an empty feed. Also approved by David on 2026-12-30.
-- **Response:** as "Places: node detections" above.
+- **Response of the portal's call in step 2:** as "Places: node detections" above. The app gets only the columns it names.
 
 ### Journal: my Listens (own rows)
 
