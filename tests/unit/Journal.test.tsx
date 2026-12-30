@@ -216,6 +216,14 @@ describe('what it shows', () => {
     expect(screen.queryByText(/draft/i)).toBeNull();
   });
 
+  test.each(['pending', 'processing', 'failed'] as const)('%s with voices all the same: not offered', async (status) => {
+    mockData.myListens.mockResolvedValue([listen({ status })]);
+    await open();
+    expect(screen.getByText('You have 1 Listen.')).toBeTruthy();
+    expect(screen.queryByText('Cactus Wren')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
+  });
+
   test('a recording from a portal outing is not a draft and cannot be posted', async () => {
     const draft = listen({ species: heard('Verdin') });
     mockData.myListens.mockResolvedValue([listen({ session_id: 'outing' }), draft]);
@@ -429,6 +437,8 @@ describe('posting', () => {
     expect(consentLines('not-kept')[0]).toBe('Post to the map? Your pin is rounded to about a block.');
     expect(consentLines('not-kept')).toEqual(expect.arrayContaining(consentLines(null)));
     for (const line of consentLines('not-kept')) expect(screen.getByText(line)).toBeTruthy();
+    // Public with a Listen that was described on the portal.
+    expect(screen.getByText(/habitat, canopy, water and disturbance are public too/)).toBeTruthy();
     expect(screen.getByText('Heard: Verdin, Elf Owl.')).toBeTruthy();
     expect(screen.getByText(/^Made on .*2026.*10:00/)).toBeTruthy();
     expect(mockData.publishListen).not.toHaveBeenCalled();
@@ -614,6 +624,31 @@ describe('posting', () => {
     await press(POST);
     expect(mockData.publishListen).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent(/belongs to another account/);
+    expect(button('Sign in')).toBeTruthy();
+  });
+
+  test.each([
+    ['another account', () => ({ data: { session: { user: { id: BEN } } }, error: null }), /belongs to another account/],
+    ['a session that cannot be read', () => unreadable, /^We could not check your sign-in\./],
+  ])('%s, just as it is sent: not found does not mean gone', async (_who, session, message) => {
+    await ask();
+    mockData.publishListen.mockImplementation(async () => {
+      mockAuth.getSession.mockImplementation(async () => session());
+      throw new ListenError('not-found', 'not yours');
+    });
+    await press(POST);
+    expect(screen.queryByText('This Listen is gone')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByText('Verdin and 1 other')).toBeTruthy();
+  });
+
+  test('a second tap meant to post does not close what came of it', async () => {
+    await ask();
+    await press(POST);
+    await fireEvent.press(button('Done'));
+    expect(title('Posted')).toBeTruthy();
+    await press('Done');
+    expect(screen.queryByText('Posted')).toBeNull();
   });
 
   test('another account that signs in closes the question, also for when the first returns', async () => {
@@ -668,6 +703,7 @@ describe('posting', () => {
     await press(/^Post Cactus Wren/);
     await press(POST);
     await leaveAndComeBack();
+    expect(button(/^Post Elf Owl/).props['aria-disabled'] ?? button(/^Post Elf Owl/).props.accessibilityState?.disabled).toBe(true);
     await press(/^Post Elf Owl/);
     expect(screen.queryByText(ASK)).toBeNull();
     await act(async () => slow.resolve());
@@ -762,6 +798,28 @@ describe('with a screen reader', () => {
     await press('Done');
     // The button is gone, so to what it was for.
     expect(targets().at(-1)).toEqual(['focus', ['Cactus Wren', '2h ago', POSTED]]);
+  });
+
+  test('leaving the tab moves no focus', async () => {
+    mockData.myListens.mockResolvedValue([listen()]);
+    await open();
+    await press(POST_ROW);
+    focus.mockClear();
+    await act(async () => router.navigate('/map'));
+    await settle();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  test('a list being read again is not counted aloud until it is sure', async () => {
+    mockData.myListens.mockResolvedValue([listen()]);
+    await open();
+    announce.mockClear();
+    const slow = deferred<MyListen[]>();
+    mockData.myListens.mockReturnValue(slow.promise);
+    await leaveAndComeBack();
+    expect(announce).not.toHaveBeenCalled();
+    await act(async () => slow.resolve([listen(), listen()]));
+    expect(announce.mock.calls).toEqual([['You have 2 Listens.']]);
   });
 
   test('a list read under the question is not said over it', async () => {
