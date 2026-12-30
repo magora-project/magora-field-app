@@ -4,13 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   LISTEN_LIMIT,
   listedNodes,
-  MapError,
-  type MapProblem,
   type Node,
   type PublicListen,
   recentPublicListens,
   recentPublicSessions,
 } from '../data/map';
+import { problemOf, type ReadProblem } from '../data/read';
 import { type BBox, coversBox, inBox, type LatLon, WORLD } from '../lib/geo';
 import { isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 
@@ -28,11 +27,9 @@ export type MapListen = LatLon & { id: string; at: string; spots: number; voices
  * How a read stands. `known`: there is an answer for what is shown, though maybe an old one.
  * With a `problem`, the latest try failed.
  */
-export type Reading = { known: boolean; busy: boolean; problem: MapProblem | null };
+export type Reading = { known: boolean; busy: boolean; problem: ReadProblem | null };
 
 type Turn = { turn: number };
-
-const problemOf = (error: unknown): MapProblem => (error instanceof MapError ? error.problem : 'refused');
 
 type Row = Omit<MapListen, 'voices' | 'handle'> & Pick<PublicListen, 'species' | 'listener_handle'>;
 
@@ -49,7 +46,7 @@ type ReadNewest<T> = (box: BBox, sinceIso: string, cancel: AbortSignal) => Promi
 /** Keeps the newest rows of `area` from one public view. `mayMiss`: its last answer was cut off. */
 function useNewest<T extends LatLon>(read: ReadNewest<T>, area: BBox, turn: number) {
   const [answer, setAnswer] = useState<(Turn & { box: BBox; rows: T[] }) | null>(null);
-  const [failed, setFailed] = useState<(Turn & { box: BBox; problem: MapProblem }) | null>(null);
+  const [failed, setFailed] = useState<(Turn & { box: BBox; problem: ReadProblem }) | null>(null);
   const mayMiss = (answer?.rows.length ?? 0) >= LISTEN_LIMIT;
   // A complete answer for a wider area holds everything in a smaller one.
   const known = answer !== null && (answer.box === area || (!mayMiss && coversBox(answer.box, area)));
@@ -96,7 +93,7 @@ export function useMapData() {
   useFocusEffect(reload);
 
   const [places, setPlaces] = useState<(Turn & { rows: Node[] }) | null>(null);
-  const [placesFailed, setPlacesFailed] = useState<(Turn & { problem: MapProblem }) | null>(null);
+  const [placesFailed, setPlacesFailed] = useState<(Turn & { problem: ReadProblem }) | null>(null);
   useEffect(() => {
     if (!turn) return;
     const cancel = new AbortController();

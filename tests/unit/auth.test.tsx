@@ -66,6 +66,8 @@ test.each([
   ['/map?from=//evil.example', '/map?from=//evil.example'],
   ['/map\n', '/map'],
   ['/map\u0000', '/map'],
+  ['/place/20000000-0000-4000-8000-00000000000a', '/place/20000000-0000-4000-8000-00000000000a'],
+  ['/place/20000000-0000-4000-8000-00000000000A?id=x&next=//evil.example#y', '/place/20000000-0000-4000-8000-00000000000A'],
 ])('safeNext keeps the in-app path %j', (next, expected) => {
   expect(safeNext(next)).toBe(expected);
 });
@@ -107,6 +109,18 @@ test.each([
   '/map/../sign-in',
   '/%2Fsign-in',
   '/sign-in%2F',
+  '/place',
+  '/place/',
+  '/place/nope',
+  '/place/[id]',
+  '/place/20000000-0000-4000-8000-00000000000',
+  '/place/20000000-0000-4000-8000-00000000000a/',
+  '/place/20000000-0000-4000-8000-00000000000a/more',
+  '/place/20000000-0000-4000-8000-00000000000a%2F..%2Fsign-in',
+  '/place/20000000-0000-4000-8000-00000000000a/../../sign-in',
+  '//place/20000000-0000-4000-8000-00000000000a',
+  'https://evil.example/place/20000000-0000-4000-8000-00000000000a',
+  '/map/place/20000000-0000-4000-8000-00000000000a',
 ])('safeNext sends %j to Today', (next) => {
   expect(safeNext(next)).toBe('/today');
 });

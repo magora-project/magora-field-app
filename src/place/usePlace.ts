@@ -1,0 +1,61 @@
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
+
+import { NoPlaceError, placeNotice, type PlaceNotice, startOfDay } from '../data/place';
+import { problemOf, type ReadProblem } from '../data/read';
+
+export type PlaceProblem = 'not-found' | ReadProblem;
+
+const today = () => startOfDay(new Date()).getTime();
+
+/**
+ * A place, read again each time the screen or the app comes to the front, and when the day
+ * changes. `isToday`: its `heardToday` is of the day it is now. With a `problem`, the latest try
+ * failed, and `notice` is the last good answer, if there was one.
+ */
+export function usePlace(id: string) {
+  const [day, setDay] = useState(today);
+  // Goes up when it must be read again. 0: not opened yet.
+  const [turn, setTurn] = useState(0);
+  const reload = useCallback(() => {
+    setDay(today());
+    setTurn((last) => last + 1);
+  }, []);
+  useFocusEffect(reload);
+  // Also after a night's sleep, which stops the timer below, or in another time zone.
+  useEffect(() => {
+    const front = AppState.addEventListener('change', (state) => {
+      if (state === 'active') reload();
+    });
+    return () => front.remove();
+  }, [reload]);
+  useEffect(() => {
+    // Set anew at each turn, so one that fires early is followed by another.
+    const timer = setTimeout(reload, Math.max(1_000, startOfDay(new Date(), 1).getTime() - Date.now()));
+    return () => clearTimeout(timer);
+  }, [reload, turn]);
+
+  const [answer, setAnswer] = useState<{ turn: number; notice: PlaceNotice } | null>(null);
+  const [failed, setFailed] = useState<{ turn: number; problem: PlaceProblem } | null>(null);
+  useEffect(() => {
+    if (!turn) return;
+    const cancel = new AbortController();
+    placeNotice(id, cancel.signal).then(
+      (notice) => !cancel.signal.aborted && setAnswer({ turn, notice }),
+      (error) =>
+        !cancel.signal.aborted &&
+        setFailed({ turn, problem: error instanceof NoPlaceError ? 'not-found' : problemOf(error) }),
+    );
+    return () => cancel.abort();
+  }, [id, turn]);
+
+  const problem = failed?.turn === turn ? failed.problem : null;
+  return {
+    // What has been removed is not kept.
+    notice: problem === 'not-found' ? null : (answer?.notice ?? null),
+    isToday: answer?.notice.day === day,
+    problem,
+    reload,
+  };
+}

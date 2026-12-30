@@ -4,13 +4,10 @@
 import { type BBox, inBox, type LatLon, parseNodeLocation } from '../lib/geo';
 import type { HeardSpecies } from '../lib/species';
 import { supabase } from '../lib/supabase';
+import { PAGE, read } from './read';
 
-/** The API's own limit on one read (`max_rows`). It cuts a longer answer off without saying so. */
-const PAGE = 1_000;
 /** The most Listens, or sessions, one read returns. As many as this means there may be more. */
 export const LISTEN_LIMIT = 50;
-// Expo's native `fetch` never times out.
-const READ_LIMIT_MS = 15_000;
 
 /** A place with a listening post, and where it is. */
 export type Node = LatLon & {
@@ -41,45 +38,6 @@ export type PublicSession = LatLon & {
   listener_handle: string | null;
   capture_count: number;
 };
-
-/**
- * - `unreachable`: no answer came, for example with no connection.
- * - `refused`: the server answered with an error.
- */
-export type MapProblem = 'unreachable' | 'refused';
-
-export class MapError extends Error {
-  name = 'MapError';
-  constructor(readonly problem: MapProblem) {
-    super(problem === 'unreachable' ? 'The server could not be reached' : 'The server refused the read');
-  }
-}
-
-type Answer<T> = { data: T[] | null; error: unknown; status: number };
-
-/** Runs one read, and gives up on it when `cancel` aborts or it takes too long. */
-async function read<T>(cancel: AbortSignal | undefined, request: (signal: AbortSignal) => PromiseLike<Answer<T>>): Promise<T[]> {
-  if (cancel?.aborted) throw new MapError('unreachable');
-  const controller = new AbortController();
-  let giveUp = () => {};
-  const gaveUp = new Promise<never>((_resolve, reject) => {
-    giveUp = () => {
-      reject(new MapError('unreachable'));
-      controller.abort();
-    };
-  });
-  const timer = setTimeout(giveUp, READ_LIMIT_MS);
-  cancel?.addEventListener('abort', giveUp);
-  try {
-    const { data, error, status } = await Promise.race([request(controller.signal), gaveUp]);
-    // supabase-js gives status 0 when `fetch` itself failed.
-    if (error || !data) throw new MapError(status ? 'refused' : 'unreachable');
-    return data;
-  } finally {
-    clearTimeout(timer);
-    cancel?.removeEventListener('abort', giveUp);
-  }
-}
 
 /**
  * Every place the portal's map shows: each node with at least one plausible detection,

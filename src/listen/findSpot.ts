@@ -2,7 +2,7 @@
 import { Accuracy, getCurrentPositionAsync, requestForegroundPermissionsAsync } from 'expo-location';
 import { AppState, Platform } from 'react-native';
 
-import { settleWithin } from './settleWithin';
+import { settleWithin } from '../lib/settleWithin';
 
 const POSITION_LIMIT_MS = 20_000;
 // A browser's prompt can be ignored for good. A phone's cannot, so it has no limit.

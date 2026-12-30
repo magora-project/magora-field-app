@@ -6,7 +6,8 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { Platform, StyleSheet } from 'react-native';
 import * as maps from 'react-native-maps';
 
-import { MapError, type Node, type PublicListen, type PublicSession } from '../../src/data/map';
+import type { Node, PublicListen, PublicSession } from '../../src/data/map';
+import { ReadError } from '../../src/data/read';
 import { type BBox, type Region, WORLD } from '../../src/lib/geo';
 import { levelAt, refuse, sheetHeights } from '../../src/map/MapSheet';
 import { MapScreen } from '../../src/map/MapScreen';
@@ -260,7 +261,7 @@ describe('the map', () => {
   test('a chosen place that leaves the map is not kept, but a failed refresh keeps it', async () => {
     await open();
     await act(() => screen.getByTestId('pin Cottonwood Wash').props.onPress());
-    mockNodes.mockRejectedValueOnce(new MapError('unreachable'));
+    mockNodes.mockRejectedValueOnce(new ReadError('unreachable'));
     await leaveAndReturn();
     expect(screen.getByText('Chosen on the map')).toBeTruthy();
     mockNodes.mockResolvedValue([GULCH]);
@@ -405,7 +406,7 @@ describe('more Listens than one answer holds', () => {
 
 describe('showing every pin', () => {
   test('"Show all" after a first load that failed waits for the new answer', async () => {
-    mockListens.mockRejectedValueOnce(new MapError('unreachable'));
+    mockListens.mockRejectedValueOnce(new ReadError('unreachable'));
     await open();
     expect(screen.getByRole('alert')).toBeTruthy();
     await moveTo(BIG_BEND);
@@ -423,7 +424,7 @@ describe('showing every pin', () => {
   });
 
   test('a load that failed in part is shown, and all of it once the rest loads', async () => {
-    mockNodes.mockRejectedValueOnce(new MapError('unreachable'));
+    mockNodes.mockRejectedValueOnce(new ReadError('unreachable'));
     await open();
     expect(animateToRegion.mock.lastCall![0].latitudeDelta).toBe(0.2);
     await press('Try again');
@@ -478,7 +479,7 @@ describe('Listens posted from the portal', () => {
     ['the others', 'unreachable', mockListens, 'Verdin'],
   ] as const)('when %s fail to load (%s), the rest is not given as everything', async (_name, problem, failing, shown) => {
     mockSessions.mockResolvedValue([session('s', 29.26, -103.26)]);
-    failing.mockReset().mockRejectedValue(new MapError(problem));
+    failing.mockReset().mockRejectedValue(new ReadError(problem));
     await open();
     expect(screen.getByText(shown)).toBeTruthy();
     expect(screen.getByRole('alert')).toHaveTextContent(/^Listens could not be loaded\..* may be old or incomplete\.$/);
@@ -486,8 +487,8 @@ describe('Listens posted from the portal', () => {
   });
 
   test('a server that answered one of the two is not called a bad connection', async () => {
-    mockListens.mockRejectedValue(new MapError('unreachable'));
-    mockSessions.mockRejectedValue(new MapError('refused'));
+    mockListens.mockRejectedValue(new ReadError('unreachable'));
+    mockSessions.mockRejectedValue(new ReadError('refused'));
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(/Magora had a problem/);
   });
@@ -519,9 +520,9 @@ describe('what it says while and when there is nothing', () => {
   });
 
   test('offline, then back', async () => {
-    mockNodes.mockRejectedValue(new MapError('unreachable'));
-    mockListens.mockRejectedValue(new MapError('unreachable'));
-    mockSessions.mockRejectedValue(new MapError('unreachable'));
+    mockNodes.mockRejectedValue(new ReadError('unreachable'));
+    mockListens.mockRejectedValue(new ReadError('unreachable'));
+    mockSessions.mockRejectedValue(new ReadError('unreachable'));
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Places and Listens could not be loaded. Check your connection, then try again.',
@@ -538,7 +539,7 @@ describe('what it says while and when there is nothing', () => {
   });
 
   test('one part refused: the other still shows', async () => {
-    mockListens.mockRejectedValue(new MapError('refused'));
+    mockListens.mockRejectedValue(new ReadError('refused'));
     await open();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Listens could not be loaded. Magora had a problem. Try again in a while. What is shown may be old or incomplete.',
@@ -549,8 +550,8 @@ describe('what it says while and when there is nothing', () => {
 
   test('a failed refresh keeps what was there', async () => {
     await open();
-    mockNodes.mockRejectedValue(new MapError('unreachable'));
-    mockListens.mockRejectedValue(new MapError('unreachable'));
+    mockNodes.mockRejectedValue(new ReadError('unreachable'));
+    mockListens.mockRejectedValue(new ReadError('unreachable'));
     await leaveAndReturn();
     expect(mockListens).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('alert')).toHaveTextContent(/What is shown may be old or incomplete\.$/);

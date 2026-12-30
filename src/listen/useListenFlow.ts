@@ -14,15 +14,12 @@ import {
   sendListen,
   type Take as SentTake,
 } from '../data/listen';
-import { requireSession, useSession } from '../lib/auth';
+import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
-import { supabase } from '../lib/supabase';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
 import type { Machine } from './recorderMachine';
-import { settleWithin } from './settleWithin';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
-const SESSION_LIMIT_MS = 15_000;
 const CHECK_AGAIN_MS = 30_000;
 const CHECK_LIMIT_MS = 10_000;
 
@@ -87,13 +84,6 @@ function deleteAudio(uri: string): void {
 }
 
 const codeOf = (error: unknown) => (error instanceof ListenError ? error.code : null);
-
-/** The signed-in account, or null when signed out. Rejects when that cannot be told, for example offline. */
-async function accountNow(): Promise<string | null> {
-  const { data, error } = await settleWithin(SESSION_LIMIT_MS, supabase.auth.getSession());
-  if (error) throw error;
-  return data.session?.user.id ?? null;
-}
 
 /** What to show of everything the worker heard: each species once, surest first. */
 function voicesIn(species: HeardSpecies[] = []): HeardSpecies[] {

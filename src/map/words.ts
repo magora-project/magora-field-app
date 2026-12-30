@@ -1,5 +1,5 @@
 // What the map says about its places, its Listens and how loading them went.
-import type { Node } from '../data/map';
+import type { PlaceNode } from '../data/place';
 import { inBox } from '../lib/geo';
 import { LISTEN_DAYS, type MapData, type MapListen, type Reading } from './useMapData';
 
@@ -14,7 +14,7 @@ export function ago(iso: string, now = Date.now()): string {
   return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-export function placeLine({ habitat_type, elevation_m, elevation_unit, is_active }: Node): string {
+export function placeLine({ habitat_type, elevation_m, elevation_unit, is_active }: PlaceNode): string {
   return [
     'Place',
     habitat_type,

@@ -4,13 +4,14 @@ import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-nativ
 import MapView, { Marker } from 'react-native-maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Button } from '../components/Button';
 import { inBox, type LatLon, type Region, regionAround, regionToBox, WORLD } from '../lib/geo';
 import { fontFamily } from '../theme/fonts';
 import { colors as themes } from '../theme/tokens';
 import { useColors } from '../theme/useColors';
 import { MapList, type Pin } from './MapList';
 import { type Level, LEVELS, MapSheet, sheetHeights } from './MapSheet';
-import { Button, MapStatus } from './MapStatus';
+import { MapStatus } from './MapStatus';
 import { useMapData } from './useMapData';
 import { listenLine, listenTitle, placeLine } from './words';
 
