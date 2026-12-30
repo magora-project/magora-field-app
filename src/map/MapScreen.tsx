@@ -91,13 +91,14 @@ export function MapScreen() {
     toFit.current = false;
   };
   // The map also moves by itself, and when the sheet resizes it. Only a touch makes it someone's
-  // choice, and only once the map moves: a tap alone is not one.
+  // choice, and only once the map moves: a tap alone is not one. Google's map says itself that a
+  // move is a gesture; Apple's never does, so touches are followed too.
   const touch = useRef({ down: false, at: -Infinity });
   const touched = (down: boolean) => {
     touch.current = { down, at: performance.now() };
   };
-  const moving = () => {
-    if (touch.current.down || performance.now() - touch.current.at < TOUCH_MS) steer();
+  const moving = (_region: Region, { isGesture }: { isGesture?: boolean } = {}) => {
+    if (isGesture || touch.current.down || performance.now() - touch.current.at < TOUCH_MS) steer();
   };
   // Google's map does not report the new area when only its size changes.
   const resized = () => {

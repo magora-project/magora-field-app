@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, PanResponder, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useColors } from '../theme/useColors';
@@ -52,24 +52,34 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
     AccessibilityInfo.isReduceMotionEnabled().then(setStill, () => {});
   }, []);
 
+  // What a drag needs, kept up to date without a new PanResponder: that would forget how far a
+  // drag under way has come, and the sheet would jump.
+  const now = useRef({ heights, rest, onLevel, still });
+  useEffect(() => {
+    now.current = { heights, rest, onLevel, still };
+  }, [heights, rest, onLevel, still]);
   const drag = useMemo(() => {
     const settle = (to: number) =>
-      Animated.timing(height, { toValue: to, duration: still ? 0 : SETTLE_MS, useNativeDriver: false }).start();
+      Animated.timing(height, { toValue: to, duration: now.current.still ? 0 : SETTLE_MS, useNativeDriver: false }).start();
     return {
       settle,
+      // eslint-disable-next-line react-hooks/refs -- read only while a drag runs, never in a render
       pan: PanResponder.create({
         // Not from the first touch, which can be a tap on a button.
         onMoveShouldSetPanResponder: (_event, { dx, dy }) => Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
-        onPanResponderMove: (_event, { dy }) => height.setValue(Math.min(heights.full, Math.max(heights.peek, rest - dy))),
-        onPanResponderRelease: (_event, { dy, vy }) => {
-          const next = levelAt(rest - dy - vy * SETTLE_MS, heights);
-          settle(heights[next]);
-          onLevel(next);
+        onPanResponderMove: (_event, { dy }) => {
+          const { full, peek } = now.current.heights;
+          height.setValue(Math.min(full, Math.max(peek, now.current.rest - dy)));
         },
-        onPanResponderTerminate: () => settle(rest),
+        onPanResponderRelease: (_event, { dy, vy }) => {
+          const next = levelAt(now.current.rest - dy - vy * SETTLE_MS, now.current.heights);
+          settle(now.current.heights[next]);
+          now.current.onLevel(next);
+        },
+        onPanResponderTerminate: () => settle(now.current.rest),
       }),
     };
-  }, [height, heights, onLevel, rest, still]);
+  }, [height]);
 
   useEffect(() => drag.settle(rest), [drag, rest]);
 

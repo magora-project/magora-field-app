@@ -168,6 +168,18 @@ describe('the map', () => {
     expect(screen.queryByText('Other places')).toBeNull();
   });
 
+  test("a move that Google's map calls a gesture counts without a touch, and no other does", async () => {
+    await open();
+    const start = (isGesture?: boolean) =>
+      act(() => screen.getByTestId('map').props.onRegionChangeStart(BIG_BEND, { isGesture }));
+    await start(false);
+    await reported(BIG_BEND);
+    expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
+    await start(true);
+    await reported(BIG_BEND);
+    expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
+  });
+
   test('it never asks where the person is', async () => {
     await open();
     expect(Object.keys(screen.getByTestId('map').props)).not.toContain('showsUserLocation');
@@ -533,6 +545,18 @@ describe('the sheet', () => {
     await tall(400);
     expect([drags('sheet header'), drags('sheet grip')]).toEqual([false, true]);
     expect(screen.getByTestId('sheet status').props.scrollEnabled).toBe(true);
+  });
+
+  test('data that arrives during a drag does not start it over', async () => {
+    const reads = holdListens();
+    await open();
+    await layout('room', 700);
+    await layout('sheet header', 150);
+    const handlers = () => screen.getByTestId('sheet header').props;
+    const before = handlers().onResponderMove;
+    await act(async () => reads[0].resolve([]));
+    await layout('sheet header', 260);
+    expect(handlers().onResponderMove).toBe(before);
   });
 
   test('choosing a row on a full sheet uncovers the map', async () => {
