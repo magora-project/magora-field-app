@@ -53,13 +53,12 @@ test('Today says when it cannot load, or only in part, and recovers', async ({ p
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-/** Opens the app signed in from the first moment, as a returning person does. Returns the account. */
-async function openSignedIn(page: Page, email = TEST_EMAIL): Promise<string> {
+/** Has the app start signed in, as for a returning person. Returns the account. */
+async function startSignedIn(page: Page, email = TEST_EMAIL): Promise<string> {
   const session = await signInWithEmailOtp(email);
   // Where supabase-js keeps a session on web.
   const key = `sb-${new URL(supabaseUrl()).hostname.split('.')[0]}-auth-token`;
   await page.addInitScript(([name, value]) => localStorage.setItem(name, value), [key, JSON.stringify(session)]);
-  await page.goto('/');
   return session.user.id;
 }
 
@@ -69,7 +68,8 @@ test('signed in: who was heard at the place they follow, and back from its page'
     const { pathname } = new URL(request.url());
     if (pathname.startsWith('/rest/v1/public_')) reads.push(pathname);
   });
-  await openSignedIn(page);
+  await startSignedIn(page);
+  await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Places you follow, last 7 days' })).toBeVisible();
   await expect(page.getByRole('link', { name: /at Cottonwood Wash/ })).toHaveCount(3);
   await expect(page.getByRole('link', { name: /^Cactus Wren at Cottonwood Wash, 4 times, last / })).toBeVisible();
@@ -83,10 +83,11 @@ test('signed in: who was heard at the place they follow, and back from its page'
 });
 
 test("signed in with no follows: everyone's Listens, and how to follow a place", async ({ page }) => {
-  const id = await openSignedIn(page, `new-${Date.now()}@example.invalid`);
+  const id = await startSignedIn(page, `new-${Date.now()}@example.invalid`);
   try {
+    await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Newest Listens, from anyone' })).toBeVisible();
-    await expect(page.getByText(/^You do not follow a place yet, so these are from everyone\./)).toBeVisible();
+    await expect(page.getByText(/^These are from everyone, not from places you follow\./)).toBeVisible();
     await expect(page.getByText('Canyon Towhee')).toBeVisible();
     await page.getByRole('button', { name: 'Open the map' }).click();
     await expect(page).toHaveURL(/\/map$/);

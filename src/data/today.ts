@@ -39,6 +39,10 @@ export type Feed = {
 
 const byNewest = (a: { at: string }, b: { at: string }) => Date.parse(b.at) - Date.parse(a.at);
 
+/** Without what is past the point where any read was cut off: it would seem to have nothing between. */
+const upTo = <T extends { at: string }>(cuts: number[], rows: T[]) =>
+  rows.filter(({ at }) => cuts.every((cut) => Date.parse(at) >= cut));
+
 type Voice = Heard & { node_id: string; detected_at: string };
 type Place = { node_id: string; nodes: { name: string } };
 
@@ -85,14 +89,14 @@ async function heardAt(places: Place[], sinceIso: string, cancel?: AbortSignal) 
 async function followedFeed(userId: string, cancel?: AbortSignal): Promise<Feed | null> {
   const since = new Date(Date.now() - DAYS * 86_400_000).toISOString();
   const rows = new Map<string, FeedItem & { kind: 'heard' }>();
-  let mayMiss = false;
+  const cuts: number[] = [];
   let after: string | undefined;
   for (;;) {
     const places = await nextPlaces(userId, after, cancel);
     if (places.length) {
       const names = new Map(places.map(({ node_id, nodes }) => [node_id, nodes.name]));
       const { voices, cutOff } = await heardAt(places, since, cancel);
-      mayMiss ||= cutOff;
+      if (cutOff) cuts.push(Math.min(...voices.map(({ detected_at }) => Date.parse(detected_at))));
       for (const voice of voices) {
         const species = nameOf(voice);
         if (!species || isHiddenSpecies(species)) continue;
@@ -110,8 +114,8 @@ async function followedFeed(userId: string, cancel?: AbortSignal): Promise<Feed 
     if (places.length < PLACES_AT_ONCE) break;
     after = places[places.length - 1].node_id;
   }
-  const items = [...rows.values()].sort(byNewest);
-  return { of: 'followed', items: items.slice(0, LIMIT), end: true, mayMiss: mayMiss || items.length > LIMIT, missing: null };
+  const items = upTo(cuts, [...rows.values()]).sort(byNewest);
+  return { of: 'followed', items: items.slice(0, LIMIT), end: true, mayMiss: cuts.length > 0 || items.length > LIMIT, missing: null };
 }
 
 async function publicFeed(cancel?: AbortSignal): Promise<Feed> {
@@ -129,11 +133,8 @@ async function publicFeed(cancel?: AbortSignal): Promise<Feed> {
   if (problems.length === 2) throw new ReadError(problems.includes('refused') ? 'refused' : 'unreachable');
 
   const sources = [listens, outings].flatMap((one) => (one.status === 'fulfilled' ? [one.value] : []));
-  // Past the point where one was cut off, the other's would seem to have nothing between them.
   const cuts = sources.filter((rows) => rows.length >= LISTEN_LIMIT).map((rows) => Date.parse(rows[rows.length - 1].at));
-  const items = sources
-    .flat()
-    .filter(({ at }) => cuts.every((cut) => Date.parse(at) >= cut))
+  const items = upTo(cuts, sources.flat())
     .sort(byNewest)
     .flatMap(({ key, at, spots, species, listener_handle }): FeedItem[] => {
       const voices = voicesOf(species);

@@ -143,9 +143,9 @@ describe('signed in', () => {
   test('a count goes past one page of the server', async () => {
     const { user } = await signInWithEmailOtp(TEST_EMAIL, supabase);
     const row = { node_id: WASH, species_name: 'Canyon Towhee', raw_label: 'Canyon Towhee', confidence: 0.8, detected_at: new Date().toISOString() };
-    const { error } = await serviceClient().from('detections').insert(Array.from({ length: 1_010 }, () => row));
-    if (error) throw error;
     try {
+      const { error } = await serviceClient().from('detections').insert(Array.from({ length: 1_010 }, () => row));
+      if (error) throw error;
       const { items, mayMiss } = await todayFeed(user.id);
       expect(counts(items)).toEqual(seeded({ 'Canyon Towhee': 1_010 }));
       expect(items[0]).toMatchObject({ species: 'Canyon Towhee', atLeast: false });

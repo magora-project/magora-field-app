@@ -196,6 +196,19 @@ test('many follows are asked for in parts, and make one list', async () => {
   expect(items.map((item) => item.kind === 'heard' && item.placeName)).toEqual(['Place p149', 'Place p000']);
 });
 
+test('past where one part was cut off, nothing of the others is shown', async () => {
+  serve({
+    journal_follows: servesFollows(PLACES),
+    detections: (url) =>
+      url.searchParams.get('node_id')!.includes('p000')
+        ? rowOf(range(0, 9_000, (n) => ({ ...voice(n), node_id: 'p000' })))(url)
+        : answer([{ ...voice(4_999), node_id: 'p148' }, { ...voice(6_000), node_id: 'p149' }]),
+  });
+  const { items, mayMiss } = await todayFeed(USER);
+  expect(items.map((item) => item.kind === 'heard' && [item.placeId, item.atLeast])).toEqual([['p000', true], ['p148', false]]);
+  expect(mayMiss).toBe(true);
+});
+
 test('a place unfollowed during the read makes it skip no other', async () => {
   const places = PLACES.slice(0, 101);
   serve({

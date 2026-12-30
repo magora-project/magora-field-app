@@ -85,9 +85,10 @@ export function TodayScreen() {
     if (quiet) line = 'Quiet so far. Follow a place, or go listen to yours.';
     else line = 'None of the newest has a voice to show. There may be older ones that do.';
   }
+  // True also of an old answer, after a first follow that has not been read yet.
   const hint =
     signedIn && feed?.of === 'everyone' && items.length
-      ? 'You do not follow a place yet, so these are from everyone. To follow one, open it from the map.'
+      ? 'These are from everyone, not from places you follow. To see a place here, open it from the map and follow it.'
       : '';
   useAnnounce([wrong, heading && `${heading}.`, hint, line].filter(Boolean).join(' '));
 

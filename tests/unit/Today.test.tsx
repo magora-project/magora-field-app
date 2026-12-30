@@ -115,7 +115,7 @@ function deferred<T>() {
 const QUIET = 'Quiet so far. Follow a place, or go listen to yours.';
 const FOLLOWED = 'Places you follow, last 7 days';
 const PUBLIC = 'Newest Listens, from anyone';
-const HINT = 'You do not follow a place yet, so these are from everyone. To follow one, open it from the map.';
+const HINT = 'These are from everyone, not from places you follow. To see a place here, open it from the map and follow it.';
 const UNREAD = 'Your sign-in could not be checked. Check your connection, then try again.';
 
 const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => jest.spyOn(console, level));
@@ -182,7 +182,13 @@ describe('what it shows', () => {
     expect(screen.getByText(/there may be more/)).toBeTruthy();
     await press('Open the map');
     expect(app.getPathname()).toBe('/map');
-    // After a first follow.
+    // After a first follow: what is still shown until that is read must not say that they follow nothing.
+    mockFeed.mockRejectedValueOnce(new ReadError('unreachable'));
+    await act(async () => router.navigate('/today'));
+    await settle();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByText(/do not follow/)).toBeNull();
+    await act(async () => router.navigate('/map'));
     mockFeed.mockResolvedValue(feed([heard('Elf Owl')]));
     await act(async () => router.navigate('/today'));
     await settle();
