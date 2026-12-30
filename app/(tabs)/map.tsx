@@ -1,5 +1,5 @@
-import { Placeholder } from '../../src/components/Placeholder';
+import { MapScreen } from '../../src/map/MapScreen';
 
 export default function Map() {
-  return <Placeholder title="Map" line="A map of what has been heard will be here." />;
+  return <MapScreen />;
 }

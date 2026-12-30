@@ -1,0 +1,100 @@
+import { useEffect, useRef } from 'react';
+import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+
+import type { Node } from '../data/map';
+import { inBox } from '../lib/geo';
+import { fontFamily } from '../theme/fonts';
+import { useColors } from '../theme/useColors';
+import { LISTEN_DAYS, type MapData, type MapListen } from './useMapData';
+import { emptyLine, listenLine, listenTitle, placeLine } from './words';
+
+/** One thing on the map. */
+export type Pin = { kind: 'place'; at: Node } | { kind: 'listen'; at: MapListen };
+
+export const pinKey = ({ kind, at }: Pin) => `${kind} ${at.id}`;
+
+const place = (at: Node): Pin => ({ kind: 'place', at });
+const listen = (at: MapListen): Pin => ({ kind: 'listen', at });
+
+// Nothing here opens a place yet: app/place/[id].tsx is plan Task 15.
+function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin: Pin) => void }) {
+  const colors = useColors();
+  const body = (
+    <>
+      <Text style={[styles.name, { color: colors.text }]}>{pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}</Text>
+      <Text style={[styles.line, { color: colors.text }]}>{pin.kind === 'place' ? placeLine(pin.at) : listenLine(pin.at)}</Text>
+    </>
+  );
+  const look = [styles.row, { backgroundColor: colors.surface, borderColor: chosen ? colors.live : colors.muted }];
+  if (!onShow) return <View style={look}>{body}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint="Shows it on the map"
+      accessibilityState={{ selected: chosen }}
+      onPress={() => onShow(pin)}
+      style={look}>
+      {body}
+    </Pressable>
+  );
+}
+
+type Props = { data: MapData; chosen?: Pin | null; taps?: number; onShow?: (pin: Pin) => void };
+
+/**
+ * Everything on the map as a list: what is in view, then the places that are not, so that
+ * every pin can be reached without touching the map. `chosen` is marked, and
+ * comes first if it was tapped on the map, on the latest of `taps`. A row chosen here is not moved up: a screen reader is on it.
+ */
+export function MapList({ data, chosen, taps = 0, onShow }: Props) {
+  const colors = useColors();
+  const { places, listens, area, everywhere } = data;
+  const list = useRef<SectionList<Pin>>(null);
+  useEffect(() => {
+    if (taps) list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+  }, [taps]);
+  const inView = places.filter((node) => inBox(node, area));
+  const elsewhere = places.filter((node) => !inBox(node, area));
+  const sections: { title: string; key: string; data: Pin[]; empty?: string | null }[] = [
+    { key: 'places', title: everywhere ? 'Places' : 'Places in view', data: inView.map(place), empty: emptyLine('places', data) },
+    {
+      key: 'listens',
+      title: `Listens${everywhere ? '' : ' in view'}, last ${LISTEN_DAYS} days`,
+      data: listens.map(listen),
+      empty: emptyLine('listens', data),
+    },
+  ];
+  if (chosen && taps) sections.unshift({ key: 'chosen', title: 'Chosen on the map', data: [chosen] });
+  if (elsewhere.length) sections.push({ key: 'others', title: 'Other places', data: elsewhere.map(place) });
+
+  return (
+    <SectionList
+      ref={list}
+      style={styles.list}
+      contentContainerStyle={styles.content}
+      sections={sections}
+      stickySectionHeadersEnabled={false}
+      keyExtractor={pinKey}
+      renderItem={({ item }) => <Row pin={item} chosen={!!chosen && pinKey(chosen) === pinKey(item)} onShow={onShow} />}
+      renderSectionHeader={({ section }) => (
+        <Text accessibilityRole="header" aria-level={2} style={[styles.heading, { color: colors.text }]}>
+          {section.title}
+        </Text>
+      )}
+      renderSectionFooter={({ section }) =>
+        !section.data.length && section.empty ? (
+          <Text style={[styles.line, { color: colors.text }]}>{section.empty}</Text>
+        ) : null
+      }
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  list: { flex: 1 },
+  content: { paddingHorizontal: 24, paddingBottom: 32, gap: 8 },
+  heading: { fontFamily: fontFamily.body, fontSize: 16, fontWeight: '700', paddingTop: 16 },
+  row: { minHeight: 48, borderRadius: 8, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
+  name: { fontFamily: fontFamily.body, fontSize: 16, fontWeight: '700' },
+  line: { fontFamily: fontFamily.body, fontSize: 16, lineHeight: 22 },
+});
