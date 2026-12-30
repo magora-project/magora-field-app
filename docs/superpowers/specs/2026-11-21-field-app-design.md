@@ -183,7 +183,7 @@ Run from one cloud session, with the results recorded in `docs/cloud-env-proof.m
 | 0 · Repo and environment | David's Mac, then one cloud session | Repo, harness, CI, ruleset; §4.5 passes |
 | 1a · Shell and data | cloud | Expo Router tabs (Today, Map, Listen, Places, Journal), v4 tokens and fonts, typed Supabase client, contract tests |
 | 1b · Listen loop | cloud | Record (screen-lock-safe audio session), upload, poll, result, consent, post |
-| 1c · Browse | cloud | Map with sheet, Place (Notice), Today feed that ends, Journal (my Listens) |
+| 1c · Browse | cloud | Map with sheet, Place (Notice), Today feed that ends, Places (the places you follow), Journal (my Listens) |
 | 1d · Device | David or Noah | EAS builds, TestFlight and Play internal; the success-criteria checks on phones, against staging once it exists |
 | 2 · Field-ready | later specs | Push (portal migration first), offline queue, Understand and Steward depths, species pages, share cards, accessibility pass, store launch |
 
