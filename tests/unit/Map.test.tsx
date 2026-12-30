@@ -86,7 +86,15 @@ const reported = (region: Region) => act(() => screen.getByTestId('map').props.o
 /** Someone moves the map by hand. */
 async function moveTo(region: Region) {
   await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await act(() => screen.getByTestId('map').props.onRegionChangeStart(region));
   await reported(region);
+  await fireEvent(screen.getByTestId('map space'), 'touchEnd');
+}
+/** A touch that moves nothing. */
+async function tap() {
+  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await fireEvent(screen.getByTestId('map space'), 'touchEnd');
+  await tick(1_000);
 }
 const layout = (testID: string, height: number) =>
   act(() => screen.getByTestId(testID).props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height } } }));
@@ -152,9 +160,10 @@ describe('the map', () => {
   test('a tap on it while the pins load still lets it show them all', async () => {
     const reads = holdListens();
     await open();
-    await fireEvent(screen.getByTestId('map space'), 'touchStart');
+    await tap();
     await act(async () => reads[0].resolve([]));
     expect(animateToRegion).toHaveBeenCalledTimes(1);
+    await act(() => screen.getByTestId('map').props.onRegionChangeStart(BIG_BEND));
     await reported(BIG_BEND);
     expect(screen.queryByText('Other places')).toBeNull();
   });
@@ -206,6 +215,21 @@ describe('the map', () => {
     await act(() => screen.getByTestId('pin Spruce Gulch post').props.onPress());
     const headers = screen.getAllByRole('header').map((header) => header.props.children);
     expect(headers.slice(0, 2)).toEqual(['Map', 'Chosen on the map']);
+  });
+
+  test('a chosen place that goes offline says so', async () => {
+    await open();
+    await act(() => screen.getByTestId('pin Cottonwood Wash').props.onPress());
+    mockNodes.mockResolvedValue([{ ...WASH, is_active: false }]);
+    await leaveAndReturn();
+    // Under "Chosen on the map" and in its own section.
+    expect(screen.getAllByText('Place · Desert · 3400 ft · offline, no longer listening')).toHaveLength(2);
+  });
+
+  test('a place at sea level has its elevation', async () => {
+    mockNodes.mockResolvedValue([{ ...WASH, elevation_m: 0 }]);
+    await open();
+    expect(screen.getByText('Place · Desert · 0 ft')).toBeTruthy();
   });
 
   test('a chosen Listen that is taken back is not kept', async () => {
@@ -582,10 +606,14 @@ test('on Android a change of size asks the map for its new area', async () => {
     southWest: { latitude: 28, longitude: -104 },
   });
   await open();
+  // Not before someone moves the map, nor after a tap.
   await layout('map space', 300);
+  await tap();
+  await layout('map space', 320);
   await tick(200);
   expect(getMapBoundaries).not.toHaveBeenCalled();
-  await fireEvent(screen.getByTestId('map space'), 'touchStart');
+  await moveTo({ ...BIG_BEND, latitude: 45 });
+  expect(screen.getByText('0 places, 0 Listens in view')).toBeTruthy();
   await layout('map space', 500);
   await tick(200);
   mockHasKey = null;

@@ -19,6 +19,8 @@ const START: Region = { latitude: 39.5, longitude: -105.5, latitudeDelta: 25, lo
 // The map keeps its light look in dark mode: the brand has no dark map yet (design/DESIGN.md, caliche).
 const pins = themes.light;
 const RESIZE_MS = 100;
+// A pan can start a moment after the touch, and a double tap zooms after it ends.
+const TOUCH_MS = 500;
 const SAID: Record<Level, string> = { peek: 'List closed', half: 'List half open', full: 'List fully open' };
 
 /** Google's map crashes on Android without a key (docs/android-map-key.md). Apple's needs none. */
@@ -80,23 +82,27 @@ export function MapScreen() {
   const moved = useCallback(
     (region: Region) => {
       const box = steered.current ? regionToBox(region) : null;
-      if (!box) return;
-      // Someone moved the map before it could show every pin: leave it with them.
-      toFit.current = false;
-      setArea(box);
+      if (box) setArea(box);
     },
     [setArea],
   );
   const steer = () => {
     steered.current = true;
+    toFit.current = false;
+  };
+  // The map also moves by itself, and when the sheet resizes it. Only a touch makes it someone's
+  // choice, and only once the map moves: a tap alone is not one.
+  const touch = useRef({ down: false, at: -Infinity });
+  const touched = (down: boolean) => {
+    touch.current = { down, at: performance.now() };
   };
   const moving = () => {
-    if (steered.current) toFit.current = false;
+    if (touch.current.down || performance.now() - touch.current.at < TOUCH_MS) steer();
   };
   // Google's map does not report the new area when only its size changes.
   const resized = () => {
     // Asked before it is ready, Google's map crashes the app.
-    if (Platform.OS !== 'android' || !ready || !steered.current || toFit.current) return;
+    if (Platform.OS !== 'android' || !ready || !steered.current) return;
     setTimeout(async () => {
       const edges = await map.current?.getMapBoundaries().catch(() => null);
       if (!edges || !steered.current) return;
@@ -120,18 +126,22 @@ export function MapScreen() {
     setTapped(false);
     if (level === 'full') setLevel('half');
     steer();
-    toFit.current = false;
     AccessibilityInfo.announceForAccessibility(`${pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}, shown on the map`);
     map.current?.animateToRegion({ ...coordinate(pin.at), latitudeDelta: 0.2, longitudeDelta: 0.2 });
   };
 
-  // A Listen can be taken back after it was chosen: then a new answer does not have it.
+  // A Listen can be taken back after it was chosen, or newer ones can take its place in a full
+  // answer. Either way its pin is gone.
   const gone =
     chosen?.kind === 'listen' &&
     listensReading.known &&
     inBox(chosen.at, area) &&
     !listens.some(({ id }) => id === chosen.at.id);
   if (gone) setChosen(null);
+  // As the last answer has it: a place can have gone offline since.
+  const id = chosen?.at.id;
+  const placeNow = chosen?.kind === 'place' ? places.find((at) => at.id === id) : undefined;
+  const chosenNow: Pin | null = placeNow ? { kind: 'place', at: placeNow } : chosen;
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -141,7 +151,9 @@ export function MapScreen() {
           // Android would move the map to another parent, and so restart it, as this comes and goes.
           collapsable={false}
           testID="map space"
-          onTouchStart={steer}
+          onTouchStart={() => touched(true)}
+          onTouchEnd={() => touched(false)}
+          onTouchCancel={() => touched(false)}
           onLayout={resized}
           accessibilityElementsHidden={level === 'full'}
           importantForAccessibility={level === 'full' ? 'no-hide-descendants' : 'auto'}
@@ -197,7 +209,7 @@ export function MapScreen() {
               {drawn ? <Button label="Show all" onPress={showAll} /> : null}
             </MapStatus>
           }>
-          <MapList data={data} chosen={chosen} tapped={tapped} onShow={ready ? show : undefined} />
+          <MapList data={data} chosen={chosenNow} tapped={tapped} onShow={ready ? show : undefined} />
         </MapSheet>
       </View>
     </View>

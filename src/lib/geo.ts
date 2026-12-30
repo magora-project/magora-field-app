@@ -67,7 +67,7 @@ export function regionToBox({ latitude, longitude, latitudeDelta, longitudeDelta
 // Closer than this, one point alone would fill the view with nothing around it.
 const MIN_SPAN = 0.2;
 
-/** A region that shows every point with some room around it, or null for no points. */
+/** A region that shows every point with some room around it, as far as a map can, or null for no points. */
 export function regionAround(points: LatLon[]): Region | null {
   if (!points.length) return null;
   const lats = points.map(({ lat }) => lat);

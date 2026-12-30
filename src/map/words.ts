@@ -19,7 +19,7 @@ export function placeLine({ habitat_type, elevation_m, elevation_unit, is_active
     'Place',
     habitat_type,
     // The column is named for metres, but its unit is `elevation_unit`; the portal takes feet if there is none.
-    elevation_m ? `${elevation_m} ${elevation_unit || 'ft'}` : null,
+    elevation_m !== null ? `${elevation_m} ${elevation_unit || 'ft'}` : null,
     is_active ? null : 'offline, no longer listening',
   ]
     .filter(Boolean)
