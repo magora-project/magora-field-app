@@ -36,8 +36,8 @@ export function MapScreen() {
   const drawn = canDraw();
 
   const [chosen, setChosen] = useState<Pin | null>(null);
-  // Chosen by its pin, not by its row.
-  const [tapped, setTapped] = useState(false);
+  // Counts the taps on pins; 0 while the chosen one was chosen by its row.
+  const [taps, setTaps] = useState(0);
   const [level, setLevel] = useState<Level>('half');
   const [room, setRoom] = useState(0);
   const [header, setHeader] = useState(0);
@@ -91,14 +91,15 @@ export function MapScreen() {
     toFit.current = false;
   };
   // The map also moves by itself, and when the sheet resizes it. Only a touch makes it someone's
-  // choice, and only once the map moves: a tap alone is not one. Google's map says itself that a
-  // move is a gesture; Apple's never does, so touches are followed too.
+  // choice, and only once the map moves: a tap alone is not one. Google's map, which also centres a
+  // tapped pin, says itself which moves are gestures. Apple's never does, so there touches count.
   const touch = useRef({ down: false, at: -Infinity });
   const touched = (down: boolean) => {
     touch.current = { down, at: performance.now() };
   };
   const moving = (_region: Region, { isGesture }: { isGesture?: boolean } = {}) => {
-    if (isGesture || touch.current.down || performance.now() - touch.current.at < TOUCH_MS) steer();
+    const byTouch = touch.current.down || performance.now() - touch.current.at < TOUCH_MS;
+    if (Platform.OS === 'android' ? isGesture : byTouch) steer();
   };
   // Google's map does not report the new area when only its size changes.
   const resized = () => {
@@ -119,12 +120,12 @@ export function MapScreen() {
 
   const choose = (pin: Pin) => {
     setChosen(pin);
-    setTapped(true);
+    setTaps((last) => last + 1);
     if (level === 'peek') setLevel('half');
   };
   const show = (pin: Pin) => {
     setChosen(pin);
-    setTapped(false);
+    setTaps(0);
     if (level === 'full') setLevel('half');
     steer();
     AccessibilityInfo.announceForAccessibility(`${pin.kind === 'place' ? pin.at.name : listenTitle(pin.at)}, shown on the map`);
@@ -138,10 +139,9 @@ export function MapScreen() {
     listensReading.known &&
     inBox(chosen.at, area) &&
     !listens.some(({ id }) => id === chosen.at.id);
-  if (gone) setChosen(null);
-  // As the last answer has it: a place can have gone offline since.
-  const id = chosen?.at.id;
-  const placeNow = chosen?.kind === 'place' ? places.find((at) => at.id === id) : undefined;
+  // As the last answer has it: a place can have gone offline since, or be off the map.
+  const placeNow = chosen?.kind === 'place' ? places.find(({ id }) => id === chosen.at.id) : undefined;
+  if (gone || (chosen?.kind === 'place' && !placeNow)) setChosen(null);
   const chosenNow: Pin | null = placeNow ? { kind: 'place', at: placeNow } : chosen;
 
   return (
@@ -210,7 +210,7 @@ export function MapScreen() {
               {drawn ? <Button label="Show all" onPress={showAll} /> : null}
             </MapStatus>
           }>
-          <MapList data={data} chosen={chosenNow} tapped={tapped} onShow={ready ? show : undefined} />
+          <MapList data={data} chosen={chosenNow} taps={taps} onShow={ready ? show : undefined} />
         </MapSheet>
       </View>
     </View>

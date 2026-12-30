@@ -53,8 +53,9 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
   }, []);
 
   // What a drag needs, kept up to date without a new PanResponder: that would forget how far a
-  // drag under way has come, and the sheet would jump.
+  // drag under way has come, and the sheet would jump. `from`: where that drag began, if one is.
   const now = useRef({ heights, rest, onLevel, still });
+  const from = useRef<number | null>(null);
   useEffect(() => {
     now.current = { heights, rest, onLevel, still };
   }, [heights, rest, onLevel, still]);
@@ -67,24 +68,34 @@ export function MapSheet({ level, heights, onLevel, onHeaderHeight, header, chil
       pan: PanResponder.create({
         // Not from the first touch, which can be a tap on a button.
         onMoveShouldSetPanResponder: (_event, { dx, dy }) => Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx),
+        onPanResponderGrant: () => {
+          from.current = now.current.rest;
+        },
         onPanResponderMove: (_event, { dy }) => {
           const { full, peek } = now.current.heights;
-          height.setValue(Math.min(full, Math.max(peek, now.current.rest - dy)));
+          height.setValue(Math.min(full, Math.max(peek, (from.current ?? now.current.rest) - dy)));
         },
         onPanResponderRelease: (_event, { dy, vy }) => {
-          const next = levelAt(now.current.rest - dy - vy * SETTLE_MS, now.current.heights);
+          const next = levelAt((from.current ?? now.current.rest) - dy - vy * SETTLE_MS, now.current.heights);
+          from.current = null;
           settle(now.current.heights[next]);
           now.current.onLevel(next);
         },
-        onPanResponderTerminate: () => settle(now.current.rest),
+        onPanResponderTerminate: () => {
+          from.current = null;
+          settle(now.current.rest);
+        },
       }),
     };
   }, [height]);
 
-  useEffect(() => drag.settle(rest), [drag, rest]);
+  useEffect(() => {
+    // A drag settles when it ends.
+    if (from.current === null) drag.settle(rest);
+  }, [drag, rest]);
 
   return (
-    <Animated.View style={[styles.sheet, { height, backgroundColor: colors.background, borderColor: colors.muted }]}>
+    <Animated.View testID="sheet" style={[styles.sheet, { height, backgroundColor: colors.background, borderColor: colors.muted }]}>
       <View
         testID="sheet header"
         // Not when the text scrolls: one drag cannot do both. The grip still moves the sheet.

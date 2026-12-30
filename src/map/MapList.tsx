@@ -39,21 +39,20 @@ function Row({ pin, chosen, onShow }: { pin: Pin; chosen: boolean; onShow?: (pin
   );
 }
 
-type Props = { data: MapData; chosen?: Pin | null; tapped?: boolean; onShow?: (pin: Pin) => void };
+type Props = { data: MapData; chosen?: Pin | null; taps?: number; onShow?: (pin: Pin) => void };
 
 /**
  * Everything on the map as a list: what is in view, then the places that are not, so that
  * every pin can be reached without touching the map. `chosen` is marked, and
- * comes first if it was `tapped` on the map. A row chosen here is not moved up: a screen reader is on it.
+ * comes first if it was tapped on the map, on the latest of `taps`. A row chosen here is not moved up: a screen reader is on it.
  */
-export function MapList({ data, chosen, tapped, onShow }: Props) {
+export function MapList({ data, chosen, taps = 0, onShow }: Props) {
   const colors = useColors();
   const { places, listens, area, everywhere } = data;
   const list = useRef<SectionList<Pin>>(null);
-  const top = chosen && tapped ? pinKey(chosen) : null;
   useEffect(() => {
-    if (top) list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
-  }, [top]);
+    if (taps) list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+  }, [taps]);
   const inView = places.filter((node) => inBox(node, area));
   const elsewhere = places.filter((node) => !inBox(node, area));
   const sections: { title: string; key: string; data: Pin[]; empty?: string | null }[] = [
@@ -65,7 +64,7 @@ export function MapList({ data, chosen, tapped, onShow }: Props) {
       empty: emptyLine('listens', data),
     },
   ];
-  if (chosen && tapped) sections.unshift({ key: 'chosen', title: 'Chosen on the map', data: [chosen] });
+  if (chosen && taps) sections.unshift({ key: 'chosen', title: 'Chosen on the map', data: [chosen] });
   if (elsewhere.length) sections.push({ key: 'others', title: 'Other places', data: elsewhere.map(place) });
 
   return (

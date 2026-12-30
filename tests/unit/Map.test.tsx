@@ -86,7 +86,9 @@ const reported = (region: Region) => act(() => screen.getByTestId('map').props.o
 /** Someone moves the map by hand. */
 async function moveTo(region: Region) {
   await fireEvent(screen.getByTestId('map space'), 'touchStart');
-  await act(() => screen.getByTestId('map').props.onRegionChangeStart(region));
+  // Only Google's map sends the flag, but Apple's must not need it.
+  const details = Platform.OS === 'android' ? { isGesture: true } : {};
+  await act(() => screen.getByTestId('map').props.onRegionChangeStart(region, details));
   await reported(region);
   await fireEvent(screen.getByTestId('map space'), 'touchEnd');
 }
@@ -168,8 +170,12 @@ describe('the map', () => {
     expect(screen.queryByText('Other places')).toBeNull();
   });
 
-  test("a move that Google's map calls a gesture counts without a touch, and no other does", async () => {
+  test("on Android only a move that Google's map calls a gesture counts, not one that centres a tapped pin", async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    mockHasKey = true;
     await open();
+    await fireEvent(screen.getByTestId('map space'), 'touchStart');
+    await fireEvent(screen.getByTestId('map space'), 'touchEnd');
     const start = (isGesture?: boolean) =>
       act(() => screen.getByTestId('map').props.onRegionChangeStart(BIG_BEND, { isGesture }));
     await start(false);
@@ -177,6 +183,7 @@ describe('the map', () => {
     expect(screen.getByText('2 places, 1 Listen')).toBeTruthy();
     await start(true);
     await reported(BIG_BEND);
+    mockHasKey = null;
     expect(screen.getByText('1 place, 1 Listen in view')).toBeTruthy();
   });
 
@@ -236,6 +243,18 @@ describe('the map', () => {
     await leaveAndReturn();
     // Under "Chosen on the map" and in its own section.
     expect(screen.getAllByText('Place · Desert · 3400 ft · offline, no longer listening')).toHaveLength(2);
+  });
+
+  test('a chosen place that leaves the map is not kept, but a failed refresh keeps it', async () => {
+    await open();
+    await act(() => screen.getByTestId('pin Cottonwood Wash').props.onPress());
+    mockNodes.mockRejectedValueOnce(new MapError('unreachable'));
+    await leaveAndReturn();
+    expect(screen.getByText('Chosen on the map')).toBeTruthy();
+    mockNodes.mockResolvedValue([GULCH]);
+    await leaveAndReturn();
+    expect(screen.queryByText('Chosen on the map')).toBeNull();
+    expect(screen.queryByText('Cottonwood Wash')).toBeNull();
   });
 
   test('a place at sea level has its elevation', async () => {
@@ -552,11 +571,30 @@ describe('the sheet', () => {
     await open();
     await layout('room', 700);
     await layout('sheet header', 150);
-    const handlers = () => screen.getByTestId('sheet header').props;
-    const before = handlers().onResponderMove;
+    await tick(1_000);
+    const height = () => StyleSheet.flatten(screen.getByTestId('sheet').props.style).height;
+    let y = 400;
+    /** A finger at `next`, as React Native reports it. */
+    const finger = (handler: 'onResponderGrant' | 'onResponderMove' | 'onResponderRelease', next: number, at: number) => {
+      const touch = { touchActive: true, startPageX: 0, startPageY: 400, startTimeStamp: 1, currentPageX: 0, currentPageY: next, currentTimeStamp: at, previousPageX: 0, previousPageY: y, previousTimeStamp: at - 1 };
+      y = next;
+      const touchHistory = { touchBank: [touch], numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: at };
+      return act(() => screen.getByTestId('sheet header').props[handler]({ touchHistory, nativeEvent: { touches: [touch] }, persist: () => {} }));
+    };
+    expect(height()).toBe(350);
+    await finger('onResponderGrant', 400, 1);
+    await finger('onResponderMove', 350, 100);
+    expect(height()).toBe(400);
     await act(async () => reads[0].resolve([]));
     await layout('sheet header', 260);
-    expect(handlers().onResponderMove).toBe(before);
+    await tick(1_000);
+    expect(height()).toBe(400);
+    await finger('onResponderMove', 340, 2_000);
+    expect(height()).toBe(410);
+    await finger('onResponderRelease', 340, 2_001);
+    await tick(1_000);
+    // Half, now that the header is taller.
+    expect(height()).toBe(380);
   });
 
   test('choosing a row on a full sheet uncovers the map', async () => {

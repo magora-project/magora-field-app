@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
@@ -176,3 +177,21 @@ test('the Google Maps key goes to the Android build only, and the app learns jus
     else process.env.GOOGLE_MAPS_ANDROID_KEY = saved;
   }
 });
+
+// Expo itself decides what writes the key: react-native-maps has a plugin of its own, which would
+// remove it. An upgrade can change that, and the map would crash in an Android build.
+test('the Google Maps key reaches the Android manifest, and not the public settings', () => {
+  const run = (type: string) =>
+    execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--type', type, '--json'], {
+      cwd: root,
+      env: { ...process.env, NODE_ENV: 'development', GOOGLE_MAPS_ANDROID_KEY: 'made-up', CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString();
+  const config = JSON.parse(run('introspect'));
+  const [application] = config._internal.modResults.android.manifest.manifest.application;
+  expect(application['meta-data'].map((item: { $: object }) => item.$)).toContainEqual({
+    'android:name': 'com.google.android.geo.API_KEY',
+    'android:value': 'made-up',
+  });
+  expect(run('public')).not.toContain('made-up');
+}, 60_000);
