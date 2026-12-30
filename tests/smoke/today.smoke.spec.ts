@@ -1,7 +1,7 @@
 // The Today tab in the real web build, against the local stack: the first thing a person sees.
 import { expect, type Page, test } from '@playwright/test';
 
-import { resetListens, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from '../contract/stack';
+import { resetListens, SEEDED_LISTEN_IDS, seededAt, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from '../contract/stack';
 
 test.beforeEach(() => resetListens());
 
@@ -27,7 +27,9 @@ test('the app opens on Today, signed out: the newest Listens, and nothing asked 
   await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Newest Listens, from anyone' })).toBeVisible();
   await expect(page.getByText('Canyon Towhee')).toBeVisible();
-  await expect(page.getByText('Listen · 1d ago · @fieldtest')).toBeVisible();
+  // The newest was a day old when the stack was seeded, which may be a while ago. Rounded as `ago` does.
+  const hours = Math.round((Date.now() - (await seededAt(SEEDED_LISTEN_IDS[0]))) / 3_600_000);
+  await expect(page.getByText(`Listen · ${Math.round(hours / 24)}d ago · @fieldtest`)).toBeVisible();
   await expect(page.getByText(END)).toBeVisible();
   expect(reads.sort()).toEqual(['public_listen_sessions', 'public_mobile_detections']);
   expect(asked).toEqual([]);

@@ -21,6 +21,13 @@ export const SEEDED_LISTEN_IDS = [
   '30000000-0000-4000-8000-000000000007',
 ];
 
+/** When the seeded Listen `id` was made, in ms. The seed counts back from its own start, not from now. */
+export async function seededAt(id: string): Promise<number> {
+  const { data, error } = await serviceClient().from('mobile_detections').select('detected_at').eq('id', id).single();
+  if (error) throw error;
+  return Date.parse(data.detected_at);
+}
+
 const NOT_STARTED = 'run scripts/cloud-session-start.sh first';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost']);
 
