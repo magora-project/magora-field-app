@@ -600,6 +600,24 @@ describe('following, signed in', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('You do not follow this place yet: check your connection, then try again.');
   });
 
+  test('a server that says the account is another one is believed', async () => {
+    mockData.followPlace.mockRejectedValueOnce(new ReadError('refused', '42501'));
+    await open();
+    await press(FOLLOW);
+    expect(screen.queryByText(FOLLOWING)).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your sign-in has changed. Try again.');
+  });
+
+  test('a failed check of one account is not shown to the next while it is checked', async () => {
+    mockData.isFollowing.mockRejectedValueOnce(new ReadError('unreachable'));
+    await open();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    mockData.isFollowing.mockReturnValueOnce(new Promise(() => {}));
+    await signedInAs(BEN);
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('a place removed meanwhile: the page finds out', async () => {
     await open();
     mockData.followPlace.mockRejectedValue(new ReadError('refused', '23503'));
@@ -759,6 +777,50 @@ describe('claiming a handle', () => {
     expect(mockData.followPlace).toHaveBeenCalledTimes(1);
   });
 
+  test('the next account is not told the handle, or the follow, of the last', async () => {
+    await openSheet();
+    await type('wren');
+    await press(CLAIM);
+    await press(UNFOLLOW);
+    expect(screen.getByText('Your handle is @wren.')).toBeTruthy();
+    expect(screen.getByText('You no longer follow this place.')).toBeTruthy();
+    await signedInAs(BEN);
+    await settle();
+    expect(screen.queryByText(/Your handle is/)).toBeNull();
+    expect(screen.queryByText('You no longer follow this place.')).toBeNull();
+  });
+
+  test('a claim that ends after another account signed in is not shown to it, and follows nothing', async () => {
+    const claim = deferred<unknown>();
+    mockData.claimHandle.mockReturnValue(claim.promise);
+    await openSheet();
+    await type('wren');
+    const submit = screen.getByLabelText('Handle').props.onSubmitEditing;
+    // Not awaited: it ends with the claim.
+    await act(async () => void submit());
+    expect(mockData.claimHandle).toHaveBeenCalledTimes(1);
+    await signedInAs(BEN);
+    await act(async () => claim.resolve({ id: ANA, handle: 'wren' }));
+    await settle();
+    expect(screen.queryByText(/Your handle is/)).toBeNull();
+    expect(mockData.followPlace).not.toHaveBeenCalled();
+    expect(button(FOLLOW)).toBeEnabled();
+  });
+
+  test("closing it moves a screen reader back to the button, but not to one that is no longer in front", async () => {
+    const send = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+    await openSheet();
+    send.mockClear();
+    await press('Not now');
+    expect(send.mock.calls.map(([, event]) => event)).toEqual(['focus']);
+    await press(FOLLOW);
+    send.mockClear();
+    await act(async () => router.push('/today'));
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    send.mockRestore();
+  });
+
   test('another account that signs in closes the sheet, and nothing is claimed for it', async () => {
     await openSheet();
     await type('wren');
@@ -800,10 +862,13 @@ test('one place replaced by another starts afresh', async () => {
   hasHandle();
   await open();
   await press(FOLLOW);
+  await press(UNFOLLOW);
+  expect(screen.getByText('You no longer follow this place.')).toBeTruthy();
   const { node } = notice();
   mockData.placeNotice.mockResolvedValue(notice({ node: { ...node, id: MESA, name: 'Mesa Trail post' } }));
-  await act(async () => router.replace(`/place/${MESA}`));
+  // The same screen, with another id.
+  await act(async () => router.setParams({ id: MESA }));
   await settle();
   expect(screen.getByRole('header', { name: 'Mesa Trail post' })).toBeTruthy();
-  expect(screen.queryByText(FOLLOWING)).toBeNull();
+  expect(screen.queryByText('You no longer follow this place.')).toBeNull();
 });

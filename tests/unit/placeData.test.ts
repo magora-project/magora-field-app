@@ -50,6 +50,17 @@ test('today is read a page at a time, and a voice that moved between pages count
   expect(asked.today[0].searchParams.get('detected_at')).toBe(`gte.${startOfDay(new Date()).toISOString()}`);
 });
 
+test('a count that midnight falls in belongs to the day it began', async () => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'queueMicrotask'], now: new Date(2026, 11, 30, 23, 59, 59) });
+  answerWith({
+    today: () => {
+      jest.setSystemTime(new Date(2026, 11, 31, 0, 0, 5));
+      return answer(wrens(0, 1));
+    },
+  });
+  expect((await placeNotice(WASH)).day).toBe(new Date(2026, 11, 30).getTime());
+});
+
 test('a page that fails fails the read, rather than giving a part as the count', async () => {
   const pages = [answer(wrens(0, 1_000)), answer({ message: 'no' }, 500)];
   answerWith({ today: () => pages.shift()! });

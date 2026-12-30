@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { type ComponentRef, type ReactNode, useEffect, useRef } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -136,12 +136,13 @@ function Follow({ id, reloadPlace }: { id: string; reloadPlace: () => void }) {
   // Back to where the sheet was opened from. A browser does this by itself.
   const button = useRef<ComponentRef<typeof View>>(null);
   const wasClaiming = useRef(false);
+  const inFront = useIsFocused();
   useEffect(() => {
-    if (wasClaiming.current && !claiming && Platform.OS !== 'web' && button.current) {
+    if (wasClaiming.current && !claiming && inFront && Platform.OS !== 'web' && button.current) {
       AccessibilityInfo.sendAccessibilityEvent(button.current, 'focus');
     }
     wasClaiming.current = claiming;
-  }, [claiming]);
+  }, [claiming, inFront]);
 
   return (
     <View style={styles.follow}>

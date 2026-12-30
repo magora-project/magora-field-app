@@ -106,8 +106,9 @@ const press = (name: string) => fireEvent.press(screen.getByRole('button', { nam
 
 /** Opens a screen with room to lay the sheet out. */
 async function open(Screen: () => React.JSX.Element = MapScreen) {
-  await renderRouter({ _layout: () => <Stack />, index: Screen, other: () => null }, { initialUrl: '/' });
+  const app = await renderRouter({ _layout: () => <Stack />, index: Screen, other: () => null, 'place/[id]': () => null }, { initialUrl: '/' });
   await tick();
+  return app;
 }
 
 async function leaveAndReturn() {
@@ -693,11 +694,14 @@ describe('a build with no Google key', () => {
 
   test('on Android the map says so, and the list still works', async () => {
     as('android', false);
-    await open();
+    const app = await open();
     expect(screen.queryByTestId('map')).toBeNull();
     expect(screen.getByRole('alert')).toHaveTextContent(/^This build of Magora has no map key/);
     expect(screen.getByText('Cottonwood Wash')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Show all|Cottonwood/ })).toBeNull();
+    // With no map to show it on, the row itself opens the place.
+    await fireEvent.press(screen.getByRole('link', { name: /^Cottonwood Wash/ }));
+    expect(decodeURIComponent(app.getPathname())).toBe('/place/Cottonwood Wash');
   });
 
   test('with a key Android draws the map, and an iPhone needs none', async () => {
