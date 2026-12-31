@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
-import { ACCOUNT_PROBLEMS, consentLines, DELETED_LINE, POSTED_LINE } from './consent';
+import { ACCOUNT_PROBLEMS, consentLines, DELETED_LINE, NOT_DISCARDED_LINE, POSTED_LINE } from './consent';
 import { MIN_MS } from './recorderMachine';
 import { type ActionProblem, type Step, useListenFlow } from './useListenFlow';
 
@@ -249,7 +249,10 @@ function faceOf(flow: Flow): Face {
       };
     }
     case 'posted': {
-      // Only of a discard that the news of the post overtook. No other problem matters any more.
+      // Not from here, and it stays.
+      if (flow.discardProblem === 'posted') return { title: 'Posted', lines: [NOT_DISCARDED_LINE], actions: [listenAgain] };
+      // Only of a discard that the news of the post overtook, after this screen had said that it may
+      // be on the map. No other problem matters any more.
       const why = flow.discardProblem && (flow.actionProblem ?? flow.discardProblem);
       return {
         title: 'Posted',

@@ -7,7 +7,6 @@ import { Platform } from 'react-native';
 import { discardPrivate } from '../data/journal';
 import {
   createListen,
-  discardListen,
   fetchInsight,
   ListenError,
   newListenId,
@@ -19,6 +18,7 @@ import {
 } from '../data/listen';
 import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
+import { discardOwn } from './discardOwn';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
 import { onPostNews, type PostNews, tellPostNews } from './postNews';
 import type { Machine } from './recorderMachine';
@@ -76,6 +76,8 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   sent?: boolean;
   /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
   news?: Exclude<PostNews, 'deleted'>;
+  /** The person tapped a button on a screen that said that it may be on the map. A discard from then on deletes it even if it is posted. */
+  warned?: boolean;
   /** It was discarded in the Journal, and is no longer the current one. */
   deleted?: boolean;
   /** How many sends got as far as making its row. */
@@ -136,8 +138,11 @@ export function useListenFlow() {
   const [actionProblem, setActionProblem] = useState<ActionProblem | null>(null);
   /** A post got no clear answer, so this Listen must not be called private any more. */
   const [maybePublic, setMaybePublic] = useState(false);
-  /** Why the last try to discard failed. Apart from `actionProblem`, which news of a post replaces. */
-  const [discardProblem, setDiscardProblem] = useState<ActionProblem | null>(null);
+  /**
+   * Why the last try to discard failed. Apart from `actionProblem`, which news of a post replaces.
+   * `posted`: it was found to be, so it stays.
+   */
+  const [discardProblem, setDiscardProblem] = useState<ActionProblem | 'posted' | null>(null);
   /** The ended take, as the recorder describes it, that has been dealt with. */
   const [settled, setSettled] = useState<Machine | null>(null);
 
@@ -306,27 +311,39 @@ export function useListenFlow() {
     [show],
   );
 
+  /** It is, or may be, posted, and not by an answer to a post from here. */
+  const learn = useCallback(
+    (take: Take, news: Exclude<PostNews, 'deleted'>) => {
+      // Once known to be posted, a later doubt changes nothing.
+      if (take.news === 'posted' && news !== 'posted') return;
+      take.news = news;
+      setMaybePublic(true);
+      setActionProblem(news === 'posted' ? null : news);
+      if (news === 'posted') {
+        show(take, { at: 'posted' });
+        // They tried to discard a private one, and that cannot have deleted a posted one.
+        if (!take.warned) setDiscardProblem((last) => last && 'posted');
+      }
+      // It is in the account, so it did arrive, though the answer to the send was lost. A send
+      // still under way needs the file, and `advance` sees the news when it ends.
+      if (take.sent || take.busy) return;
+      take.sent = true;
+      deleteAudio(take.uri);
+      if (news !== 'posted') void hear(take);
+    },
+    [hear, show],
+  );
+
   // Posted or discarded from the Journal, where this same Listen is, or found there to be posted.
   useEffect(
     () =>
       onPostNews('journal', (id, news) => {
         const take = current.current;
         if (take?.id !== id) return;
-        if (news === 'deleted') return dropDeleted(take);
-        // Once known to be posted, a later doubt changes nothing.
-        if (take.news === 'posted' && news !== 'posted') return;
-        take.news = news;
-        setMaybePublic(true);
-        setActionProblem(news === 'posted' ? null : news);
-        if (news === 'posted') show(take, { at: 'posted' });
-        // In the Journal, so it did arrive, though the answer to the send was lost. A send
-        // still under way needs the file, and `advance` sees the news when it ends.
-        if (take.sent || take.busy) return;
-        take.sent = true;
-        deleteAudio(take.uri);
-        if (news !== 'posted') void hear(take);
+        if (news === 'deleted') dropDeleted(take);
+        else learn(take, news);
       }),
-    [dropDeleted, hear, show],
+    [dropDeleted, learn],
   );
 
   const start = async () => {
@@ -363,6 +380,8 @@ export function useListenFlow() {
     const take = current.current;
     if (!take || inFlight.current) return;
     inFlight.current = true;
+    // What they had read when they tapped. News can come, and be replaced, without them seeing it.
+    if (actionProblem === 'maybe-posted' || (maybePublic && later?.at === 'still-hearing')) take.warned = true;
     setActing(name);
     setActionProblem(null);
     // Signing in is on the way to trying again, and settles only the reason.
@@ -419,21 +438,29 @@ export function useListenFlow() {
         if (!take.sent) deleteAudio(take.uri);
       };
       if (!take.tried) return done('never-sent');
-      try {
-        await discardListen(take.id);
-        done('deleted');
-      } catch (error) {
-        const code = codeOf(error);
-        // An unsent take must not be stuck here because the server cannot be asked.
-        if (!take.sent) return done('maybe-sent');
-        // Nothing by that id: an earlier discard worked. Unless this is another account,
-        // which cannot see the row.
-        const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
-        if (code === 'not-found' && account === take.userId) return done('deleted');
-        const why = code === 'signed-out' ? code : code === 'not-found' && account ? 'wrong-account' : 'not-discarded';
-        setActionProblem(why);
-        setDiscardProblem(why);
+      const evenPosted = !!take.warned;
+      const came = await discardOwn(take.userId!, take.id, { evenPosted });
+      if (came === 'deleted') return done(came);
+      // The Journal can have found meanwhile that it is posted, also when nothing could be learnt here.
+      const what = came !== 'gone' && take.news === 'posted' && !evenPosted ? 'posted' : came;
+      if (what === 'posted') {
+        // Discarded in the Journal meanwhile: that is what is shown.
+        if (current.current !== take) return;
+        setDiscardProblem(what);
+        learn(take, what);
+        tellPostNews('listen', take.id, what);
+        // It can be a post from the Journal that still waits for its answer, and that then leaves
+        // this to whoever found it.
+        void fetchInsight(take.id);
+        return;
       }
+      // An unsent take must not be stuck here because the server cannot be asked. Nor is it all
+      // gone if there is no row: its audio may have arrived.
+      if (!take.sent) return done('maybe-sent');
+      if (what === 'gone') return done('deleted');
+      const why = what === 'still-there' || what === 'unknown' ? 'not-discarded' : what;
+      setActionProblem(why);
+      setDiscardProblem(why);
     });
 
   const signIn = () =>
