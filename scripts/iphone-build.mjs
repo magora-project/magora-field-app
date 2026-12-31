@@ -7,16 +7,23 @@
 //
 // It takes the local stack's settings from .env.local, puts the Mac's Wi-Fi address in
 // place of 127.0.0.1, and passes them to Expo. They go through the app's own guard
-// (src/lib/config.ts) first, so only a local address can be built in. It never prints a key.
+// (src/lib/config.ts) first, so only a local address can be built in. It prints no key itself. When a build fails for no
+// reason that Expo knows, Expo prints Xcode's whole log, which can hold the environment. So the
+// build gets only what it needs of it, and the one key there is the local stack's public one.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseEnv } from 'node:util';
+import { fileURLToPath } from 'node:url';
+// Whole, so that a Node too old to have parseEnv gets as far as saying so.
+import * as util from 'node:util';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const START = 'FIELD_STACK=1 bash scripts/cloud-session-start.sh';
 const MAILBOX_PORT = 54324;
 const MIN_XCODE = [26, 4]; // Expo SDK 58
+// What the build may have of the shell's environment: nothing private.
+const PASSED_ON =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TERM|TERM_PROGRAM|COLORTERM|DEVELOPER_DIR|GEM_HOME|GEM_PATH|HOMEBREW_PREFIX|HOMEBREW_CELLAR|HOMEBREW_REPOSITORY|__CF_USER_TEXT_ENCODING)$/;
 
 function stop(message) {
   console.error(`\nSTOPPED: ${message}`);
@@ -32,7 +39,7 @@ function read(command, ...args) {
 function wifiAddress() {
   const device = read('networksetup', '-listallhardwareports')?.match(/^Hardware Port: Wi-Fi\nDevice: (\S+)$/m)?.[1];
   const address = device && read('ipconfig', 'getifaddr', device)?.trim();
-  return address || stop('this Mac is not connected to Wi-Fi. Join the same Wi-Fi as the iPhone, then run this again.');
+  return address || stop('this Mac is not connected to Wi-Fi. Turn on its Wi-Fi, also if it has a network cable, and join the same Wi-Fi as the iPhone, then run this again.');
 }
 
 /** What the app is built with: the stack's own settings, at the Mac's Wi-Fi address. */
@@ -58,15 +65,15 @@ const answers = (url, init) =>
   );
 
 function checkXcode() {
-  const version = read('xcodebuild', '-version')?.match(/^Xcode (\d+)\.(\d+)/);
-  if (!version) stop('Xcode is not ready. Install it from the App Store and open it once. See "Set up the Mac" in docs/iphone-build.md.');
-  const [major, minor] = version.slice(1).map(Number);
+  const version = read('xcodebuild', '-version')?.match(/^Xcode (\d+)(?:\.(\d+))?/);
+  if (!version) stop('Xcode is not ready. Install it from the App Store and open it once. See section 1 of docs/iphone-build.md.');
+  const [major, minor] = version.slice(1).map((part) => Number(part ?? 0));
   if (major < MIN_XCODE[0] || (major === MIN_XCODE[0] && minor < MIN_XCODE[1])) {
     stop(`Xcode ${major}.${minor} is too old. This app needs ${MIN_XCODE.join('.')} or later: update it in the App Store.`);
   }
-  // The same question Expo asks, but before the slow part.
-  if (!/[1-9]\d* valid identities found/.test(read('security', 'find-identity', '-p', 'codesigning', '-v') ?? '')) {
-    stop('there is no signing certificate on this Mac. See "Sign in to Xcode" in docs/iphone-build.md.');
+  // What Expo looks for (its Security.js), but before the slow part.
+  if (!/^\s*\d+\).+".+Develop(ment|er).+"$/m.test(read('security', 'find-identity', '-p', 'codesigning', '-v') ?? '')) {
+    stop('there is no signing certificate on this Mac. See section 3 of docs/iphone-build.md.');
   }
 }
 
@@ -84,14 +91,17 @@ if (!process.features.typescript) stop(`Node ${process.versions.node} is too old
 
 const envFile = path.join(root, '.env.local');
 if (!fs.existsSync(envFile)) stop(`the sample data is not set up. Run: ${START}`);
-const local = parseEnv(fs.readFileSync(envFile, 'utf8'));
+const local = util.parseEnv(fs.readFileSync(envFile, 'utf8'));
 const address = wifiAddress();
 const settings = settingsFor(local, address);
+// Node warns that it guessed the file's type, and its advice would break this repo.
+process.removeAllListeners('warning');
 const { getConfig } = await import('../src/lib/config.ts');
 try {
   getConfig(settings);
 } catch (error) {
-  stop(`${error.message}. Use a home or private Wi-Fi network.`);
+  const place = error.message.includes(address) ? ' Use a home or another private Wi-Fi network.' : ` Run: ${START}`;
+  stop(`${error.message}.${place}`);
 }
 
 // After the Mac restarts, Docker brings back most of the stack but not the last two of these.
@@ -108,16 +118,22 @@ if (checkOnly) process.exit(0);
 
 checkXcode();
 console.log('Building the app. The first time takes a while.\n');
-// Only these settings, whatever the shell or .env.local has. The stack's service key is in
-// .env.local too, and has no place in a build.
-const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('EXPO_PUBLIC_') && name !== 'LOCAL_SUPABASE_SERVICE_ROLE_KEY');
-// CocoaPods fails without a UTF-8 locale.
-const env = { ...Object.fromEntries(inherited), LANG: 'en_US.UTF-8', ...settings, EXPO_NO_DOTENV: '1' };
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => PASSED_ON.test(name))),
+  // CocoaPods fails without a UTF-8 locale.
+  LANG: 'en_US.UTF-8',
+  ...settings,
+  // Not .env.local as well: it has the stack's service key, which has no place in a build.
+  EXPO_NO_DOTENV: '1',
+  EXPO_NO_TELEMETRY: '1',
+  // A "no" to its question would leave the old ios/ folder, and go on.
+  EXPO_NO_GIT_STATUS: '1',
+};
 
 // Fresh every time: an old ios/ folder would keep old settings.
 if (!expo(env, 'prebuild', '--platform', 'ios', '--clean')) stop('Expo could not make the Xcode project. The reason is above.');
 if (!fs.existsSync(path.join(root, 'ios/Magora.xcworkspace'))) {
-  stop('CocoaPods did not finish. Run: brew install cocoapods\nThen run this again.');
+  stop('CocoaPods did not finish. The reason is above. If it was not found, run: brew install cocoapods\nThen run this again.');
 }
 if (!expo(env, 'run:ios', '--device', '--configuration', 'Release', '--no-bundler')) {
   stop('the build or the install did not finish. The reason is above: look for it under "If the build stops" in docs/iphone-build.md.');

@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 import { ConfigError, getConfig, readEnv, type AppEnv } from '../../src/lib/config';
@@ -196,25 +197,35 @@ test('the Google Maps key reaches the Android manifest, and not the public setti
   expect(run('public')).not.toContain('made-up');
 }, 60_000);
 
-// What the iPhone app is built with, as Expo writes it (docs/iphone-build.md).
-test.each(['local', 'staging'])('the iOS settings of a %s build', (appEnv) => {
-  const out = execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--type', 'introspect', '--json'], {
-    cwd: root,
-    env: { ...process.env, NODE_ENV: 'development', EXPO_PUBLIC_APP_ENV: appEnv, CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1' },
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).toString();
-  const { ios } = JSON.parse(out);
-  const isLocal = appEnv === 'local';
-  // A free Apple Account must never register the real one.
-  expect(ios.bundleIdentifier).toBe(isLocal ? 'org.magora.field.local' : 'org.magora.field');
-  expect(ios.infoPlist).toMatchObject({
-    UIBackgroundModes: ['audio'],
-    ITSAppUsesNonExemptEncryption: false,
-    NSMicrophoneUsageDescription: expect.stringContaining('listens'),
-    NSLocationWhenInUseUsageDescription: expect.stringContaining('location'),
-  });
-  expect('NSLocalNetworkUsageDescription' in ios.infoPlist).toBe(isLocal);
-  expect(ios.infoPlist).not.toHaveProperty('NSLocationAlwaysAndWhenInUseUsageDescription');
+// What the iPhone app is built with, as Expo writes it (docs/iphone-build.md). In a folder of
+// its own: Expo would add to the ios/ folder that an earlier build left in this one.
+test.each(['local', undefined, 'staging'])('the iOS settings of a build whose environment is %s', (appEnv) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-settings-'));
+  try {
+    for (const name of ['app.config.ts', 'package.json']) fs.copyFileSync(path.join(root, name), path.join(dir, name));
+    for (const name of ['assets', 'node_modules']) fs.symlinkSync(path.join(root, name), path.join(dir, name));
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'development', CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1' };
+    delete env.EXPO_PUBLIC_APP_ENV;
+    if (appEnv) env.EXPO_PUBLIC_APP_ENV = appEnv;
+    const cli = path.join(root, 'node_modules/expo/bin/cli');
+    const out = execFileSync(process.execPath, [cli, 'config', '--type', 'introspect', '--json'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const { ios } = JSON.parse(out.toString());
+    const staging = appEnv === 'staging';
+    // Only staging uses the real one: a free Apple Account must never register it.
+    expect(ios.bundleIdentifier).toBe(staging ? 'org.magora.field' : 'org.magora.field.local');
+    expect(ios.infoPlist).toMatchObject({
+      UIBackgroundModes: ['audio'],
+      ITSAppUsesNonExemptEncryption: false,
+      NSMicrophoneUsageDescription: expect.stringContaining('listens'),
+      NSLocationWhenInUseUsageDescription: expect.stringContaining('location'),
+    });
+    expect('NSLocalNetworkUsageDescription' in ios.infoPlist).toBe(!staging);
+    // Plain http, to an address on the Wi-Fi and nowhere else.
+    if (!staging) expect(ios.infoPlist.NSAppTransportSecurity).toEqual({ NSAllowsLocalNetworking: true });
+    expect(ios.infoPlist).not.toHaveProperty('NSLocationAlwaysAndWhenInUseUsageDescription');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }, 60_000);
 
 // `expo prebuild` rewrites these two when they are `expo start`, which would leave the

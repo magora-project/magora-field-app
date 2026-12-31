@@ -8,7 +8,7 @@ import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 
 import { getConfig } from '../../src/lib/config';
-import { AUDIO_BUCKET, clearMail, resetListens, serviceClient } from './stack';
+import { AUDIO_BUCKET, clearMail, portalOrigin, resetListens, serviceClient } from './stack';
 
 const EMAIL = 'iphone@example.invalid';
 const env = { EXPO_PUBLIC_APP_ENV: 'local', EXPO_PUBLIC_SUPABASE_ANON_KEY: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY };
@@ -72,6 +72,7 @@ test('sign-in, an upload and its result work from there, and no reply sends the 
     id = (await mail(`search?query=${encodeURIComponent(`to:"${EMAIL}"`)}`)).messages[0]?.ID;
     if (!id) await new Promise((resolve) => setTimeout(resolve, 250));
   }
+  if (!id) throw new Error(`no email for ${EMAIL} in the mailbox after 10 s`);
   const token = (await mail(`message/${id}`)).Text.match(/\b\d{6}\b/)[0];
   const { data, error } = await phone.auth.verifyOtp({ email: EMAIL, token, type: 'email' });
   expect(error).toBeNull();
@@ -82,11 +83,10 @@ test('sign-in, an upload and its result work from there, and no reply sends the 
   body.append('file', new Blob(['made-up audio'], { type: 'audio/mp4' }), `${listen}.m4a`);
   body.append('bucket', AUDIO_BUCKET);
   body.append('filename', `${listen}.m4a`);
-  const sent = await recorded(`${supabaseUrl}/functions/v1/storage-upload`, { method: 'POST', headers: { Authorization: `Bearer ${access_token}` }, body });
   const audioPath = `${user.id}/${listen}.m4a`;
-  expect(await sent.json()).toEqual({ path: audioPath });
-
   try {
+    const sent = await recorded(`${supabaseUrl}/functions/v1/storage-upload`, { method: 'POST', headers: { Authorization: `Bearer ${access_token}` }, body });
+    expect(await sent.json()).toEqual({ path: audioPath });
     const row = { id: listen, user_id: user.id, lat: 29.2, lon: -103.2, status: 'pending', published: false, audio_path: audioPath, detected_at: new Date().toISOString() };
     expect((await phone.from('mobile_detections').insert(row)).error).toBeNull();
     let status = 'pending';
@@ -104,5 +104,7 @@ test('sign-in, an upload and its result work from there, and no reply sends the 
 });
 
 test('the stand-in for the portal is not on the network, so insights fail from there by design', async () => {
+  // It is running, so the refusal below is about the address.
+  expect((await fetch(`${portalOrigin()}/health`)).status).toBe(200);
   await expect(fetch(`${settingsAt(address).portalOrigin}/health`, { signal: AbortSignal.timeout(5_000) })).rejects.toThrow();
 });

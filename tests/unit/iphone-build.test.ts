@@ -41,11 +41,11 @@ function run(...args: string[]) {
       env: {
         ...process.env,
         PATH: `${path.join(dir, 'bin')}:/usr/bin:/bin`,
-        CALLS: path.join(dir, 'calls'),
         // As a shell that has loaded .env.local, or another project's settings, would have them.
         LOCAL_SUPABASE_SERVICE_ROLE_KEY: SERVICE,
         EXPO_PUBLIC_SUPABASE_URL: 'https://abc.supabase.co',
         EXPO_PUBLIC_APP_ENV: 'staging',
+        SOME_API_TOKEN: 'made-up-token',
       },
     });
     let out = '';
@@ -80,10 +80,11 @@ beforeEach(async () => {
   // Loopback stands in for the Wi-Fi address, so that the stand-in stack answers at it.
   tool('ipconfig', '[ "$1 $2" = "getifaddr en7" ] && echo 127.0.0.1');
   tool('xcodebuild', "printf 'Xcode 27.3\\nBuild version 27D1\\n'");
-  tool('security', "echo '     1 valid identities found'");
+  tool('security', `echo '  1) 0123ABCD "Apple Development: made-up@example.invalid (AA00AABB0A)"
+     1 valid identities found'`);
   tool(
     'npx',
-    'echo "$* | $EXPO_PUBLIC_APP_ENV $EXPO_PUBLIC_SUPABASE_URL $EXPO_PUBLIC_SUPABASE_ANON_KEY $EXPO_PUBLIC_PORTAL_ORIGIN dotenv=$EXPO_NO_DOTENV service=$LOCAL_SUPABASE_SERVICE_ROLE_KEY" >> "$CALLS"\n' +
+    'echo "$* | $EXPO_PUBLIC_APP_ENV $EXPO_PUBLIC_SUPABASE_URL $EXPO_PUBLIC_SUPABASE_ANON_KEY $EXPO_PUBLIC_PORTAL_ORIGIN dotenv=$EXPO_NO_DOTENV service=$LOCAL_SUPABASE_SERVICE_ROLE_KEY token=$SOME_API_TOKEN" >> calls\n' +
       '[ "$2" = prebuild ] && [ -z "$NO_PODS" ] && mkdir -p ios/Magora.xcworkspace\nexit 0',
   );
 });
@@ -98,7 +99,7 @@ test('builds with the local settings, whatever the shell has, and prints no key'
   const { code, out, calls } = await run();
   expect(out).not.toContain(ANON);
   expect(out).not.toContain(SERVICE);
-  const settings = `local ${supabase} ${ANON} ${portal} dotenv=1 service=`;
+  const settings = `local ${supabase} ${ANON} ${portal} dotenv=1 service= token=`;
   expect(calls).toEqual([
     `expo prebuild --platform ios --clean | ${settings}`,
     `expo run:ios --device --configuration Release --no-bundler | ${settings}`,
@@ -113,6 +114,8 @@ test('--check names the address and builds nothing', async () => {
   expect(code).toBe(0);
   expect(out).toContain('http://127.0.0.1:54324');
   expect(out).not.toContain(ANON);
+  // Nor one of Node's own warnings, whose advice would break the repo.
+  expect(out).not.toMatch(/warning/i);
   expect(calls).toEqual([]);
 });
 
@@ -122,10 +125,12 @@ test.each([
   ['no Wi-Fi', () => tool('ipconfig', 'exit 1'), 'not connected to Wi-Fi'],
   ['a public address', () => tool('ipconfig', 'echo 8.8.8.8'), 'points at 8.8.8.8'],
   ['settings that are not the local stack’s', () => envLocal('https://abc.supabase.co', portal), 'not written by the sample data script'],
+  ['the sign-in part is down', () => (broken = '/auth/'), 'not fully running'],
   ['the uploads part is down', () => (broken = '/functions/'), 'not fully running'],
   ['the bird results part is down', () => (broken = '/health'), 'not fully running'],
   ['no Xcode', () => tool('xcodebuild', 'exit 1'), 'Xcode is not ready'],
   ['an old Xcode', () => tool('xcodebuild', 'echo Xcode 26.3'), 'Xcode 26.3 is too old'],
+  ['only a certificate for the App Store', () => tool('security', `echo '  1) 01AB "Apple Distribution: Made Up (AA00AABB0A)"'`), 'signing certificate'],
   ['no certificate', () => tool('security', "echo '     0 valid identities found'"), 'signing certificate'],
 ])('stops before building: %s', async (_name, breakIt, says) => {
   breakIt();
@@ -143,7 +148,7 @@ test('an unknown option stops it, rather than starting a build', async () => {
 });
 
 test('stops when CocoaPods did not install, which Expo itself does not treat as a failure', async () => {
-  tool('npx', 'echo "$*" >> "$CALLS"');
+  tool('npx', 'echo "$*" >> calls');
   const { code, out, calls } = await run();
   expect(code).toBe(1);
   expect(out).toContain('brew install cocoapods');

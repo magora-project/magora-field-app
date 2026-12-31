@@ -1,9 +1,11 @@
 import type { ExpoConfig } from 'expo/config';
 
 // The `local` EAS profile (eas.json) reaches a laptop's stack over plain http,
-// which Android refuses in a release build. Expo's iOS template already allows it to an IP
-// address (NSAllowsLocalNetworking).
+// which Android refuses in a release build. iOS has a setting of its own for it, below.
 const localBuild = process.env.EXPO_PUBLIC_APP_ENV === 'local';
+
+// As src/lib/config.ts has it: a build that is not told it is a staging one is a local one.
+const staging = process.env.EXPO_PUBLIC_APP_ENV === 'staging';
 
 // Google's map on Android needs a key, set only where the app is built (docs/android-map-key.md).
 const androidMapKey = process.env.GOOGLE_MAPS_ANDROID_KEY;
@@ -18,15 +20,16 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'automatic',
   ios: {
     // A bundle ID belongs to whichever Apple team registers it first, and a first try may use
-    // a free Apple Account. So a local build has its own, and leaves the real one for the
+    // a free Apple Account. So only a staging build uses the real one, which leaves it for the
     // team that will publish the app. The real one can change until the first upload to Apple.
-    bundleIdentifier: localBuild ? 'org.magora.field.local' : 'org.magora.field',
+    bundleIdentifier: staging ? 'org.magora.field' : 'org.magora.field.local',
     // The app's only encryption is iOS's own https, which is exempt from the export papers.
     config: { usesNonExemptEncryption: false },
     infoPlist: {
       UIBackgroundModes: ['audio'],
-      // iOS asks before an app may reach a computer on the Wi-Fi. Only a local build does.
-      ...(localBuild && {
+      // Only a local build reaches a computer on the Wi-Fi: over plain http, and iOS asks first.
+      ...(!staging && {
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
         NSLocalNetworkUsageDescription: 'This test build of Magora gets its sample data from a Mac on your Wi-Fi, and sends your Listens there.',
       }),
     },
