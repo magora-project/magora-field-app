@@ -81,7 +81,7 @@ You should see `STACK READY`. The first time downloads a few GB, and it gives up
 
 - `docker (not installed)`: open Docker Desktop, wait until its engine is running, open a new Terminal window, and run it again.
 - `supabase CLI (not installed ...)`: do section 1, point 5. Ignore the script that it names, which is not for a Mac.
-- Anything else: run it again. It keeps what it has downloaded. If it fails twice at the same words, send us the file `.stack/session-start.log`.
+- Anything else: run it again. It keeps what it has downloaded. If it fails twice at the same words, run `open -R .stack/session-start.log`, which shows a file in Finder, and send us that file.
 
 **Each time you run this, it starts afresh.** Your Listens and accounts in the sample data are gone. If you were already signed in on the phone, see "Signed in from before" below.
 
@@ -153,7 +153,7 @@ Stay on the Wi-Fi, with the Mac awake.
 rm -rf ~/magora-takes
 docker cp supabase_storage_magora-field-app:/mnt ~/magora-takes
 find ~/magora-takes -type f -exec mv {} {}.m4a \;
-open $(find ~/magora-takes -name '*.m4a' -type f)
+open -a "QuickTime Player" $(find ~/magora-takes -name '*.m4a' -type f)
 ```
 
 Each recording opens in QuickTime Player. The locked take is the one about two minutes long. Listen to all of it: the sound should not stop part of the way. To delete the copies afterwards, run the first line again.
@@ -179,7 +179,7 @@ This stops the sample data and deletes it, with your recordings and locations. *
 
 ## Afterwards
 
-- **The app stops opening after 7 days.** Connect the phone and do section 4 again.
+- **The app stops opening after 7 days.** Connect the phone, and do section 2 and then section 4 again.
 - **If the Mac sleeps,** the app cannot load or send anything until it wakes. Keep a laptop's lid open and plugged in. This keeps it awake until you press Control-C: `caffeinate -i`.
 - **Away from the Wi-Fi** you can still record. Keep Magora open, and tap **Try again** when you are back. A take that is not sent is lost if the app closes.
 - **If the Mac's Wi-Fi address changes** (another network, or sometimes after the router restarts), the app says "Check your connection" everywhere, though everything is running. Run the `--check` command from section 2. If the address is not the one from your last build, do section 4 again.

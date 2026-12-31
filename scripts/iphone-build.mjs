@@ -7,9 +7,11 @@
 //
 // It takes the local stack's settings from .env.local, puts the Mac's Wi-Fi address in
 // place of 127.0.0.1, and passes them to Expo. They go through the app's own guard
-// (src/lib/config.ts) first, so only a local address can be built in. It prints no key itself. When a build fails for no
-// reason that Expo knows, Expo prints Xcode's whole log, which can hold the environment. So the
-// build gets only what it needs of it, and the one key there is the local stack's public one.
+// (src/lib/config.ts) first, so only a local address can be built in.
+//
+// It prints no key itself. When a build fails for no reason that Expo knows, Expo prints
+// Xcode's whole log, which can hold the environment. So the build gets only what it needs
+// of it, and the one key there is the local stack's public one.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
