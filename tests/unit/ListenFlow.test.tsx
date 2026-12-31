@@ -896,7 +896,16 @@ describe('posted from the Journal meanwhile', () => {
 describe('posted from the Journal while something else was under way', () => {
   const news = (what: 'posted' | 'maybe-posted') => act(async () => tellPostNews('journal', 'listen-1', what));
 
-  test('a discard that then fails leaves it posted, and says that the discard is not sure', async () => {
+  /** A Listen that was offered as private when its discard failed stays, once it is known to be posted. */
+  function expectKept() {
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.getByText(IS_POSTED)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Discard|Sign in|Keep it private/ })).toBeNull();
+    expect(mockData.discardListen).not.toHaveBeenCalled();
+  }
+
+  test('a discard that then fails leaves it posted, and says that it stays', async () => {
     let refuse: (error: Error) => void = () => {};
     mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' }).mockResolvedValue({ status: 'complete', species: [WREN] });
     mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
@@ -904,35 +913,47 @@ describe('posted from the Journal while something else was under way', () => {
     await record();
     await press('Discard');
     await news('posted');
+    // Nor can the Listen be read.
     await act(async () => refuse(new ListenError('no-answer', 'slow')));
     await act(() => jest.advanceTimersByTimeAsync(31_000));
-    expect(title('Posted')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
-    await press('Discard');
-    expect(title('Discarded')).toBeTruthy();
+    expectKept();
   });
 
-  test('a discard that failed before the news is not forgotten', async () => {
+  test('a discard that failed before the news: it stays, and that is said', async () => {
     mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
+    expect(button('Discard')).toBeEnabled();
     await news('posted');
     // Told again by each read of the Journal.
     await news('posted');
     await flush();
-    expect(title('Posted')).toBeTruthy();
-    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
-    await press('Discard');
-    expect(title('Discarded')).toBeTruthy();
+    expectKept();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
   });
 
-  test('a discard that fails for want of the account says so, and can be tried again after signing in', async () => {
+  test('a discard that fails for want of the account: it stays, and there is nothing to sign in for', async () => {
     let refuse: (error: Error) => void = () => {};
     mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
     await open();
     await record();
+    await press('Discard');
+    await news('posted');
+    mockAuthState = signedInAs(null);
+    await act(async () => refuse(new ListenError('signed-out', 'signed out')));
+    await flush();
+    expectKept();
+  });
+
+  test('but after a post from here that got no answer, it can be tried again after signing in', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    mockData.discardListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    await open();
+    await record();
+    await press('Post to the map');
     await press('Discard');
     await news('posted');
     mockAuthState = signedInAs(null);
@@ -944,6 +965,7 @@ describe('posted from the Journal while something else was under way', () => {
     await signInThroughTheScreen(ME);
     await press('Discard');
     expect(title('Discarded')).toBeTruthy();
+    expect(mockData.discardListen).toHaveBeenCalledTimes(2);
   });
 
   test('a failed discard keeps its reason through a post that is first unsure', async () => {
@@ -957,7 +979,10 @@ describe('posted from the Journal while something else was under way', () => {
     await news('posted');
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
-    expect(button('Discard')).toBeEnabled();
+    // This screen said that it may be on the map, or to discard it.
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockData.discardListen).toHaveBeenCalledTimes(1);
   });
 
   test('a post from here that only the Journal saw work still has its note asked for', async () => {

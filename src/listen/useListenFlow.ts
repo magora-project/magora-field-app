@@ -76,6 +76,8 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   sent?: boolean;
   /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
   news?: Exclude<PostNews, 'deleted'>;
+  /** The person was told that it may be on the map, and that they can discard it, so that deletes it even if it is posted. */
+  warned?: boolean;
   /** It was discarded in the Journal, and is no longer the current one. */
   deleted?: boolean;
   /** How many sends got as far as making its row. */
@@ -317,7 +319,11 @@ export function useListenFlow() {
       take.news = news;
       setMaybePublic(true);
       setActionProblem(news === 'posted' ? null : news);
-      if (news === 'posted') show(take, { at: 'posted' });
+      if (news === 'posted') {
+        show(take, { at: 'posted' });
+        // They tried to discard a private one, and that cannot have deleted it.
+        if (!take.warned) setDiscardProblem((last) => last && 'posted');
+      } else take.warned = true;
       // It is in the account, so it did arrive, though the answer to the send was lost. A send
       // still under way needs the file, and `advance` sees the news when it ends.
       if (take.sent || take.busy) return;
@@ -416,6 +422,7 @@ export function useListenFlow() {
           return;
         }
         tellPostNews('listen', take.id, 'maybe-posted');
+        take.warned = true;
         setMaybePublic(true);
         setActionProblem('maybe-posted');
       }
@@ -430,9 +437,11 @@ export function useListenFlow() {
         if (!take.sent) deleteAudio(take.uri);
       };
       if (!take.tried) return done('never-sent');
-      // On a screen that says it may be public, the person takes it back, posted or not.
-      const what = await discardOwn(take.userId!, take.id, { evenPosted: maybePublic });
-      if (what === 'deleted') return done(what);
+      const evenPosted = !!take.warned;
+      const came = await discardOwn(take.userId!, take.id, { evenPosted });
+      if (came === 'deleted') return done(came);
+      // The Journal can have found meanwhile that it is posted, also when nothing could be learnt here.
+      const what = came !== 'gone' && take.news === 'posted' && !evenPosted ? 'posted' : came;
       if (what === 'posted') {
         // Discarded in the Journal meanwhile: that is what is shown.
         if (current.current !== take) return;

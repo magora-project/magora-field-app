@@ -251,7 +251,8 @@ function faceOf(flow: Flow): Face {
     case 'posted': {
       // Not from here, and it stays.
       if (flow.discardProblem === 'posted') return { title: 'Posted', lines: [NOT_DISCARDED_LINE], actions: [listenAgain] };
-      // Only of a discard that the news of the post overtook. No other problem matters any more.
+      // Only of a discard that the news of the post overtook, after this screen had said that it may
+      // be on the map. No other problem matters any more.
       const why = flow.discardProblem && (flow.actionProblem ?? flow.discardProblem);
       return {
         title: 'Posted',
