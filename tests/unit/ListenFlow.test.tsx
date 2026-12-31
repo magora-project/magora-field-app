@@ -864,6 +864,8 @@ describe('posted from the Journal meanwhile', () => {
     await news('listen-1', 'posted');
     await flush();
     expect(title('Posted')).toBeTruthy();
+    // Nobody tried to discard it.
+    expect(screen.queryByText(IS_POSTED)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
     await press('Listen again');
     expect(button('Start listening')).toBeEnabled();
@@ -968,7 +970,7 @@ describe('posted from the Journal while something else was under way', () => {
     expect(mockData.discardListen).toHaveBeenCalledTimes(2);
   });
 
-  test('a failed discard keeps its reason through a post that is first unsure', async () => {
+  test('a failed discard of a private one, and news of a post that is first unsure: it stays', async () => {
     mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     await open();
     await record();
@@ -978,11 +980,82 @@ describe('posted from the Journal while something else was under way', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/may be on the map/);
     await news('posted');
     await flush();
-    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
-    // This screen said that it may be on the map, or to discard it.
+    // It was offered as private when they tapped Discard.
+    expectKept();
+  });
+
+  test('but tapped again once this screen says that it may be on the map, it is deleted', async () => {
+    mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
     await press('Discard');
-    expect(title('Discarded')).toBeTruthy();
+    await news('maybe-posted');
+    await press('Discard');
     expect(mockData.discardListen).toHaveBeenCalledTimes(1);
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test.each(['result', 'not sent'])('unsure news while a private one is deleted, which then fails (%s): no later try deletes a posted one', async (from) => {
+    let refuse: (error: Error) => void = () => {};
+    mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    if (from === 'not sent') mockData.sendListen.mockRejectedValue(new Error('lost'));
+    await open();
+    await record();
+    await press('Discard');
+    await news('maybe-posted');
+    await act(async () => refuse(new ListenError('no-answer', 'slow')));
+    await flush();
+    // This took the place of the warning.
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CONFIRMED);
+    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+    mockMyListen.mockResolvedValue({ id: 'listen-1', published: true });
+    await press('Discard');
+    expectKept();
+  });
+
+  test('nor after unsure news during a post from here that was not sent', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.publishListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    await open();
+    await record();
+    await press('Post to the map');
+    await news('maybe-posted');
+    await act(async () => refuse(new ListenError('signed-out', 'signed out')));
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed out/);
+    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+    mockMyListen.mockResolvedValue({ id: 'listen-1', published: true });
+    await press('Discard');
+    expectKept();
+  });
+
+  test('still waiting for the result, the line that it may be on the map is a warning too', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.pollListen.mockResolvedValue({ status: 'timeout' });
+    mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    await open();
+    await record();
+    await press('Discard');
+    await news('maybe-posted');
+    await act(async () => refuse(new ListenError('no-answer', 'slow')));
+    await flush();
+    expect(screen.getByText(/may be on the map/)).toBeTruthy();
+    await press('Discard');
+    expect(mockData.discardListen).toHaveBeenCalledTimes(1);
+  });
+
+  test('news of a post during a discard that did delete it, though its answer was lost: discarded', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    mockMyListen.mockResolvedValue(null);
+    await open();
+    await record();
+    await press('Discard');
+    await news('posted');
+    await act(async () => refuse(new ListenError('no-answer', 'slow')));
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.queryByText(IS_POSTED)).toBeNull();
   });
 
   test('a post from here that only the Journal saw work still has its note asked for', async () => {

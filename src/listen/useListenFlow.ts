@@ -76,7 +76,7 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   sent?: boolean;
   /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
   news?: Exclude<PostNews, 'deleted'>;
-  /** The person was told that it may be on the map, and that they can discard it, so that deletes it even if it is posted. */
+  /** The person tapped a button on a screen that said that it may be on the map. A discard from then on deletes it even if it is posted. */
   warned?: boolean;
   /** It was discarded in the Journal, and is no longer the current one. */
   deleted?: boolean;
@@ -321,9 +321,9 @@ export function useListenFlow() {
       setActionProblem(news === 'posted' ? null : news);
       if (news === 'posted') {
         show(take, { at: 'posted' });
-        // They tried to discard a private one, and that cannot have deleted it.
+        // They tried to discard a private one, and that cannot have deleted a posted one.
         if (!take.warned) setDiscardProblem((last) => last && 'posted');
-      } else take.warned = true;
+      }
       // It is in the account, so it did arrive, though the answer to the send was lost. A send
       // still under way needs the file, and `advance` sees the news when it ends.
       if (take.sent || take.busy) return;
@@ -380,6 +380,8 @@ export function useListenFlow() {
     const take = current.current;
     if (!take || inFlight.current) return;
     inFlight.current = true;
+    // What they had read when they tapped. News can come, and be replaced, without them seeing it.
+    if (actionProblem === 'maybe-posted' || (maybePublic && later?.at === 'still-hearing')) take.warned = true;
     setActing(name);
     setActionProblem(null);
     // Signing in is on the way to trying again, and settles only the reason.
@@ -422,7 +424,6 @@ export function useListenFlow() {
           return;
         }
         tellPostNews('listen', take.id, 'maybe-posted');
-        take.warned = true;
         setMaybePublic(true);
         setActionProblem('maybe-posted');
       }
