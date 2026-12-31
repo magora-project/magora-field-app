@@ -17,6 +17,7 @@ import {
 import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
 import { findSpot, isInFront, type NoSpot, type Spot } from './findSpot';
+import { onPostNews, type PostNews, tellPostNews } from './postNews';
 import type { Machine } from './recorderMachine';
 import { type RecorderProblem, useRecorder } from './useRecorder';
 
@@ -70,6 +71,8 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   tried?: boolean;
   /** The row is on the server, and the file is gone. */
   sent?: boolean;
+  /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
+  news?: PostNews;
   /** `advance` is at work on it. */
   busy?: boolean;
 };
@@ -108,6 +111,8 @@ export function useListenFlow() {
   const [actionProblem, setActionProblem] = useState<ActionProblem | null>(null);
   /** A post got no clear answer, so this Listen must not be called private any more. */
   const [maybePublic, setMaybePublic] = useState(false);
+  /** Why the last try to discard failed. Apart from `actionProblem`, which news of a post replaces. */
+  const [discardProblem, setDiscardProblem] = useState<ActionProblem | null>(null);
   /** The ended take, as the recorder describes it, that has been dealt with. */
   const [settled, setSettled] = useState<Machine | null>(null);
 
@@ -120,9 +125,9 @@ export function useListenFlow() {
   // State updates too late to stop a second tap.
   const inFlight = useRef(false);
 
-  /** Shows `next`, unless the person has moved on from this take. */
+  /** Shows `next`, unless the person has moved on from this take, or it is posted and `next` does not know. */
   const show = useCallback((take: Take, next: Later) => {
-    if (current.current === take) setLater(next);
+    if (current.current === take && (take.news !== 'posted' || next.at === 'posted' || next.at === 'discarded')) setLater(next);
   }, []);
 
   /** Waits for the result of a sent take, for as long as its screen is open. */
@@ -130,7 +135,7 @@ export function useListenFlow() {
     async (take: Take) => {
       show(take, { at: 'hearing' });
       let heard = await pollListen(take.id);
-      while (heard.status === 'timeout' && current.current === take) {
+      while (heard.status === 'timeout' && current.current === take && take.news !== 'posted') {
         show(take, { at: 'still-hearing' });
         await new Promise((resolve) => setTimeout(resolve, CHECK_AGAIN_MS));
         if (current.current !== take) return;
@@ -163,18 +168,21 @@ export function useListenFlow() {
       try {
         const account = await accountNow();
         if (current.current !== take) return;
-        if (!account) return show(take, { at: 'needs-sign-in', wrongAccount: false });
+        if (!account) throw new ListenError('signed-out', 'Sign in to continue');
         take.userId ??= account;
-        if (take.userId !== account) return show(take, { at: 'needs-sign-in', wrongAccount: true });
+        if (take.userId !== account) throw new ListenError('wrong-account', 'This take was recorded with another account');
         const { id, uri: file, ext, detectedAt, deviceInfo, userId, spot } = { ...take, userId: account, spot: take.spot };
         take.tried = true;
         await sendListen({ id, userId, uri: file, ext, lat: spot.lat, lon: spot.lon, detectedAt, deviceInfo });
       } catch (error) {
-        const code = codeOf(error);
-        if (code === 'signed-out' || code === 'wrong-account') {
-          return show(take, { at: 'needs-sign-in', wrongAccount: code === 'wrong-account' });
+        // In the Journal, so an earlier send did arrive, though its answer was lost.
+        if (!take.news) {
+          const code = codeOf(error);
+          if (code === 'signed-out' || code === 'wrong-account') {
+            return show(take, { at: 'needs-sign-in', wrongAccount: code === 'wrong-account' });
+          }
+          return show(take, { at: 'send-failed', why: code === 'no-audio' ? code : 'connection' });
         }
-        return show(take, { at: 'send-failed', why: code === 'no-audio' ? code : 'connection' });
       }
       take.sent = true;
       deleteAudio(take.uri);
@@ -183,7 +191,7 @@ export function useListenFlow() {
       // Unmounted meanwhile, so nothing can send it any more.
       if (current.current !== take && !take.sent) deleteAudio(take.uri);
     }
-    if (current.current === take) await hear(take);
+    if (current.current === take && take.news !== 'posted') await hear(take);
   }, [hear, show]);
 
   // Before the effects that read it.
@@ -243,6 +251,27 @@ export function useListenFlow() {
     [],
   );
 
+  // Posted from the Journal, where this same Listen is, or found there to be posted.
+  useEffect(
+    () =>
+      onPostNews('journal', (id, news) => {
+        const take = current.current;
+        // Once known to be posted, a later doubt changes nothing.
+        if (take?.id !== id || (take.news === 'posted' && news !== 'posted')) return;
+        take.news = news;
+        setMaybePublic(true);
+        setActionProblem(news === 'posted' ? null : news);
+        if (news === 'posted') show(take, { at: 'posted' });
+        // In the Journal, so it did arrive, though the answer to the send was lost. A send
+        // still under way needs the file, and `advance` sees the news when it ends.
+        if (take.sent || take.busy) return;
+        take.sent = true;
+        deleteAudio(take.uri);
+        if (news !== 'posted') void hear(take);
+      }),
+    [hear, show],
+  );
+
   const start = async () => {
     if (starting) return;
     const mine = ++attempt.current;
@@ -269,6 +298,7 @@ export function useListenFlow() {
     setLater(null);
     setActionProblem(null);
     setMaybePublic(false);
+    setDiscardProblem(null);
   };
 
   /** Runs one thing at a time. */
@@ -278,6 +308,8 @@ export function useListenFlow() {
     inFlight.current = true;
     setActing(name);
     setActionProblem(null);
+    // Signing in is on the way to trying again, and settles only the reason.
+    setDiscardProblem((last) => (last && name === 'signing-in' ? 'not-discarded' : null));
     try {
       await work(take);
     } finally {
@@ -290,6 +322,7 @@ export function useListenFlow() {
     act('posting', async (take) => {
       try {
         await publishListen(take.id);
+        tellPostNews('listen', take.id, 'posted');
         show(take, { at: 'posted' });
         // The portal keeps an insight only for a posted Listen, so the one shown before was
         // a preview. This one is stored and public. It never rejects.
@@ -300,9 +333,20 @@ export function useListenFlow() {
         if (code === 'not-found') {
           // Its own account cannot see it either: an earlier discard did work.
           const account = await accountNow().catch(() => undefined);
-          if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
+          if (account === take.userId) {
+            show(take, { at: 'discarded', left: 'deleted' });
+            // As after a discard: late news of a post must not replace this.
+            current.current = null;
+            return;
+          }
           return setActionProblem(account === undefined ? 'session-unread' : 'wrong-account');
         }
+        if (take.news === 'posted') {
+          // The Journal has found meanwhile that it did work, but not whose post it was.
+          void fetchInsight(take.id);
+          return;
+        }
+        tellPostNews('listen', take.id, 'maybe-posted');
         setMaybePublic(true);
         setActionProblem('maybe-posted');
       }
@@ -327,8 +371,9 @@ export function useListenFlow() {
         // which cannot see the row.
         const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
         if (code === 'not-found' && account === take.userId) return done('deleted');
-        if (code === 'signed-out') setActionProblem(code);
-        else setActionProblem(code === 'not-found' && account ? 'wrong-account' : 'not-discarded');
+        const why = code === 'signed-out' ? code : code === 'not-found' && account ? 'wrong-account' : 'not-discarded';
+        setActionProblem(why);
+        setDiscardProblem(why);
       }
     });
 
@@ -354,5 +399,5 @@ export function useListenFlow() {
   else if (ended && !problem) step = { at: 'saving' };
   else step = { at: 'ready', problem: problem ?? (machine.state === 'discarded' ? 'too-short' : null) };
 
-  return { step, acting, actionProblem, maybePublic, start, cancelStart, stop: recorder.stop, retry: advance, stillHere, signIn, post, discard, leave };
+  return { step, acting, actionProblem, maybePublic, discardProblem, start, cancelStart, stop: recorder.stop, retry: advance, stillHere, signIn, post, discard, leave };
 }

@@ -7,6 +7,8 @@ import { useColors } from '../theme/useColors';
 type Props = {
   ref?: Ref<ComponentRef<typeof View>>;
   label: string;
+  /** Read out in place of `label`, and starting with it, where that alone does not say what it is for. */
+  fullLabel?: string;
   onPress: () => void;
   disabled?: boolean;
   /** Looks disabled, but keeps the focus and still calls `onPress`, which must refuse. A browser reads it as busy. */
@@ -15,12 +17,13 @@ type Props = {
   primary?: boolean;
 };
 
-export function Button({ ref, label, onPress, disabled, waiting, primary }: Props) {
+export function Button({ ref, label, fullLabel, onPress, disabled, waiting, primary }: Props) {
   const colors = useColors();
   return (
     <Pressable
       ref={ref}
       accessibilityRole="button"
+      accessibilityLabel={fullLabel}
       aria-disabled={disabled || waiting}
       // react-native-web takes aria-disabled from `disabled` alone, and that would lose the focus.
       aria-busy={waiting}

@@ -19,7 +19,7 @@ import {
   TEST_LAT,
   TEST_LON,
 } from '../contract/stack';
-import { inFront } from './inFront';
+import { front, inFront } from './inFront';
 
 const TAKE_MS = 16_000;
 const LOOPBACK = ['localhost', '127.0.0.1'];
@@ -128,4 +128,13 @@ test('a signed-in take can be discarded', async ({ page }) => {
   await button(page, 'Discard').click();
   await expect(page.getByRole('heading', { name: 'Discarded' })).toBeVisible();
   expect(await madeListens()).toEqual([]);
+});
+
+test('every tab renders', async ({ page }) => {
+  for (const name of ['Today', 'Map', 'Listen', 'Places', 'Journal']) {
+    await page.getByRole('tab', { name }).or(page.getByRole('link', { name, exact: true })).first().click();
+    await expect(page).toHaveURL(new RegExp(`/${name.toLowerCase()}$`));
+    // On the screen in front: the tabs visited before stay in the page behind it.
+    await expect(page.getByRole('heading', { name, exact: true }).and(front(page))).toBeVisible();
+  }
 });

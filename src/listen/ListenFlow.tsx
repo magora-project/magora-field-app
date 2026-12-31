@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
+import { ACCOUNT_PROBLEMS, consentLines, POSTED_LINE } from './consent';
 import { MIN_MS } from './recorderMachine';
 import { type ActionProblem, type Step, useListenFlow } from './useListenFlow';
 
@@ -23,8 +24,6 @@ type Action = { id?: string; label: string; onPress: () => void | Promise<void>;
 // A second tap, or a tap meant for the screen before, must not reach what replaced it:
 // that could post or discard a take.
 const SECOND_TAP_MS = 500;
-// Rounding alone moves a pin by less than this.
-const BLOCK_M = 200;
 
 /** What a step says and offers. The first action is the main one. */
 type Face = { title: string; lines?: string[]; problem?: string; waiting?: boolean; body?: ReactNode; actions?: Action[] };
@@ -53,9 +52,7 @@ function readyProblem(problem: Extract<Step, { at: 'ready' }>['problem']): strin
 }
 
 const ACTION_PROBLEMS: Record<ActionProblem, string> = {
-  'signed-out': 'You are signed out. Sign in, then try again.',
-  'wrong-account': 'This Listen belongs to another account. Sign in with that account to change it.',
-  'session-unread': 'We could not check your sign-in. Check your connection, then try again.',
+  ...ACCOUNT_PROBLEMS,
   'maybe-posted': 'We could not confirm the post, so it may be on the map. Post again to be sure, or discard it.',
   'not-discarded': 'We could not confirm that it was discarded. Check your connection, then try again.',
 };
@@ -69,10 +66,6 @@ function heading(voices: number): string {
 function clock(ms: number): string {
   const seconds = Math.floor(ms / 1_000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-function distance(metres: number): string {
-  return metres < 1_000 ? `${Math.round(metres / 100) * 100} m` : `${Math.round(metres / 1_000)} km`;
 }
 
 function Meter({ elapsedMs, level }: { elapsedMs: number; level: number }) {
@@ -110,7 +103,8 @@ function faceOf(flow: Flow): Face {
   const signIn: Action = { label: 'Sign in', onPress: flow.signIn };
   const listenAgain: Action = { label: 'Listen again', onPress: flow.leave };
   const discard: Action = { id: 'discard', label: flow.acting === 'discarding' ? 'Discarding…' : 'Discard', onPress: flow.discard };
-  const askSignIn = ['signed-out', 'wrong-account', 'session-unread'].includes(flow.actionProblem ?? '') ? [signIn] : [];
+  const signInFor = (why: ActionProblem | null) => (['signed-out', 'wrong-account', 'session-unread'].includes(why ?? '') ? [signIn] : []);
+  const askSignIn = signInFor(flow.actionProblem);
 
   switch (step.at) {
     case 'ready': {
@@ -217,15 +211,18 @@ function faceOf(flow: Flow): Face {
     case 'still-hearing':
       return {
         title: "Still listening — we'll keep checking",
-        lines: ['The result shows here if you leave this open. Your Listen is saved in your account and is not on the map.'],
-        problem,
+        lines: [
+          `The result shows here if you leave this open. Your Listen is saved in your account and ${flow.maybePublic ? 'may be' : 'is not'} on the map.`,
+        ],
+        // That one asks to post again, which cannot be done here.
+        problem: flow.actionProblem === 'maybe-posted' ? undefined : problem,
         actions: [listenAgain, ...askSignIn, discard],
       };
     case 'not-heard':
       return {
         title: 'We could not hear this one',
         lines: ['Something went wrong while working out who is here. Nothing was posted.'],
-        problem,
+        problem: flow.actionProblem === 'maybe-posted' ? undefined : problem,
         actions: [listenAgain, ...askSignIn, discard],
       };
     case 'result': {
@@ -241,13 +238,7 @@ function faceOf(flow: Flow): Face {
       return {
         title: heading(step.voices.length),
         body,
-        lines: [
-          'Post to the map? Your pin is rounded to about a block.',
-          ...((step.accuracyM ?? 0) > BLOCK_M
-            ? [`This phone gave only a rough location, so the pin can be off by about ${distance(step.accuracyM!)}.`]
-            : []),
-          'Also public: every sound Magora picked out, even ones not listed here, the time, any note about them, and your handle if you have one. The recording is not.',
-        ],
+        lines: consentLines(step.accuracyM),
         problem,
         actions: [
           { id: 'post', label: flow.acting === 'posting' ? 'Posting…' : 'Post to the map', onPress: flow.post },
@@ -257,12 +248,16 @@ function faceOf(flow: Flow): Face {
         ],
       };
     }
-    case 'posted':
+    case 'posted': {
+      // Only of a discard that the news of the post overtook. No other problem matters any more.
+      const why = flow.discardProblem && (flow.actionProblem ?? flow.discardProblem);
       return {
         title: 'Posted',
-        lines: ['Thank you. If its clearest sound is unusual for this area, this Listen may not show on the map.'],
-        actions: [listenAgain],
+        lines: [POSTED_LINE],
+        problem: why ? ACTION_PROBLEMS[why] : undefined,
+        actions: why || flow.acting === 'discarding' ? [listenAgain, ...signInFor(why), discard] : [listenAgain],
       };
+    }
     case 'discarded':
       return {
         title: 'Discarded',
@@ -270,8 +265,10 @@ function faceOf(flow: Flow): Face {
           {
             'never-sent': 'The recording is deleted.',
             deleted: 'This Listen is deleted from your account.',
+            // True whatever came of it, also when it is posted from the Journal later, or when
+            // another account is signed in, whose Journal would not have it.
             'maybe-sent':
-              'The recording is deleted here. Part of the send may have worked, so a private copy of this Listen or its recording may still be on the server.',
+              'The recording is deleted here, but part of the send may have worked. Your Journal, in the account you recorded this with, shows whether this Listen is still there and whether it is posted. Its recording may also still be on the server.',
           }[step.left],
         ],
         actions: [listenAgain],
