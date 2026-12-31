@@ -955,6 +955,24 @@ describe('posted from the Journal while something else was under way', () => {
     expect(mockData.fetchInsight.mock.calls).toEqual([['listen-1']]);
   });
 
+  test.each(['posted', 'maybe-posted'] as const)('a take that was let go unsure is not called private once the Journal posts it (%s)', async (what) => {
+    mockData.sendListen.mockRejectedValue(new Error('lost'));
+    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(screen.getByText(/a private copy of this Listen/)).toBeTruthy();
+    await news(what);
+    await flush();
+    expect(screen.queryByText(/private/)).toBeNull();
+    expect(screen.getByText(/may be on the map/)).toBeTruthy();
+    // The next take starts clean, and news of the last one is not about it.
+    await press('Listen again');
+    await news('posted');
+    await flush();
+    expect(button('Start listening')).toBeEnabled();
+  });
+
   test('another problem from before the news is not shown as one of a discard', async () => {
     mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
     await open();

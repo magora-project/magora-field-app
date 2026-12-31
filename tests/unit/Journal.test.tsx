@@ -1,7 +1,7 @@
 // The Journal tab with its read and its post replaced. The real ones run in
 // tests/contract/journal.contract.test.ts, and the web build in tests/smoke/journal.smoke.spec.ts.
 import { router } from 'expo-router';
-import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { AccessibilityInfo, AppState, Platform } from 'react-native';
 
 import RootLayout from '../../app/_layout';
@@ -881,6 +881,17 @@ describe('with a screen reader', () => {
     expect(announce).not.toHaveBeenCalled();
     await act(async () => slow.resolve([listen(), listen()]));
     expect(announce.mock.calls).toEqual([['You have 2 Listens.']]);
+  });
+
+  test('a warning is in the part that scrolls, so that it cannot push the buttons away', async () => {
+    mockData.publishListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockData.myListens.mockResolvedValue([listen()]);
+    await open();
+    await press(POST_ROW);
+    await press(POST);
+    const text = within(screen.getByTestId('post text'));
+    expect(text.getByRole('alert')).toHaveTextContent(/The post got no answer/);
+    expect(text.queryByRole('button')).toBeNull();
   });
 
   test('a list read under the question is not said over it', async () => {

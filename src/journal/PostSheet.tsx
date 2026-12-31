@@ -73,6 +73,12 @@ export function PostSheet({ asked, posting, onPost, onSignIn, onClose }: Props) 
     if (performance.now() - since.current >= SECOND_TAP_MS) press();
   };
 
+  // Where the warning is.
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    if (wrong) scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [wrong]);
+
   // VoiceOver ignores the live regions that announce these elsewhere.
   const news = wrong ?? (step === 'ask' ? '' : lines.join(' '));
   useEffect(() => {
@@ -99,11 +105,16 @@ export function PostSheet({ asked, posting, onPost, onSignIn, onClose }: Props) 
             styles.sheet,
             { backgroundColor: colors.background, paddingLeft: insets.left + 24, paddingRight: insets.right + 24, paddingBottom: insets.bottom + 16 },
           ]}>
-          {/* Only the text scrolls, so that the buttons stay in sight. */}
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+          {/* All of the text scrolls, a warning too, so that the buttons stay in sight with large text. */}
+          <ScrollView ref={scroll} testID="post text" style={styles.scroll} contentContainerStyle={styles.content}>
             <View ref={title} accessible accessibilityRole="header" aria-level={1} tabIndex={-1} style={styles.noOutline}>
               <Text style={[styles.title, { color: colors.text }]}>{TITLES[step]}</Text>
             </View>
+            {wrong ? (
+              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.text, { color: colors.error }]}>
+                {wrong}
+              </Text>
+            ) : null}
             <View accessibilityLiveRegion="polite" style={styles.content}>
               {lines.map((line) => (
                 <Text key={line} style={text}>
@@ -112,12 +123,6 @@ export function PostSheet({ asked, posting, onPost, onSignIn, onClose }: Props) 
               ))}
             </View>
           </ScrollView>
-          {/* Next to the buttons, so that it is in sight without scrolling. */}
-          {wrong ? (
-            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.text, { color: colors.error }]}>
-              {wrong}
-            </Text>
-          ) : null}
           {step === 'ask' ? (
             <>
               <Button key="post" primary label={posting ? 'Posting…' : 'Post to the map'} waiting={posting} onPress={once(onPost)} />

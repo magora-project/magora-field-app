@@ -90,6 +90,8 @@ test('sign in from Journal, post one Listen, and see it on Today and the Map', a
   await tab(page, 'Map').click();
   await expect(inFront(page, '3 places, 6 Listens')).toBeVisible();
   await tab(page, 'Today').click();
+  // Once its feed is there: while it loads, nothing is.
+  await expect(inFront(page, 'Newest Listens, from anyone')).toBeVisible();
   await expect(inFront(page, 'Elf Owl')).toHaveCount(0);
 
   await tab(page, 'Journal').click();
