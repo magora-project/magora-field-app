@@ -111,8 +111,8 @@ export function useListenFlow() {
   const [actionProblem, setActionProblem] = useState<ActionProblem | null>(null);
   /** A post got no clear answer, so this Listen must not be called private any more. */
   const [maybePublic, setMaybePublic] = useState(false);
-  /** The last try to discard failed: `actionProblem` is why. It stays true when the Listen turns out to be posted. */
-  const [discardFailed, setDiscardFailed] = useState(false);
+  /** Why the last try to discard failed. Apart from `actionProblem`, which news of a post replaces. */
+  const [discardProblem, setDiscardProblem] = useState<ActionProblem | null>(null);
   /** The ended take, as the recorder describes it, that has been dealt with. */
   const [settled, setSettled] = useState<Machine | null>(null);
 
@@ -260,8 +260,7 @@ export function useListenFlow() {
         if (take?.id !== id || (take.news === 'posted' && news !== 'posted')) return;
         take.news = news;
         setMaybePublic(true);
-        // Not one of a discard, which this does not settle.
-        setActionProblem((last) => (news !== 'posted' ? news : last === 'maybe-posted' ? null : last));
+        setActionProblem(news === 'posted' ? null : news);
         if (news === 'posted') show(take, { at: 'posted' });
         // In the Journal, so it did arrive, though the answer to the send was lost. A send
         // still under way needs the file, and `advance` sees the news when it ends.
@@ -299,7 +298,7 @@ export function useListenFlow() {
     setLater(null);
     setActionProblem(null);
     setMaybePublic(false);
-    setDiscardFailed(false);
+    setDiscardProblem(null);
   };
 
   /** Runs one thing at a time. */
@@ -309,8 +308,8 @@ export function useListenFlow() {
     inFlight.current = true;
     setActing(name);
     setActionProblem(null);
-    // Signing in is on the way to trying again.
-    if (name !== 'signing-in') setDiscardFailed(false);
+    // Signing in is on the way to trying again, and settles only the reason.
+    setDiscardProblem((last) => (last && name === 'signing-in' ? 'not-discarded' : null));
     try {
       await work(take);
     } finally {
@@ -337,8 +336,11 @@ export function useListenFlow() {
           if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
           return setActionProblem(account === undefined ? 'session-unread' : 'wrong-account');
         }
-        // The Journal has found meanwhile that it did work.
-        if (take.news === 'posted') return;
+        if (take.news === 'posted') {
+          // The Journal has found meanwhile that it did work, but not whose post it was.
+          void fetchInsight(take.id);
+          return;
+        }
         tellPostNews('listen', take.id, 'maybe-posted');
         setMaybePublic(true);
         setActionProblem('maybe-posted');
@@ -364,9 +366,9 @@ export function useListenFlow() {
         // which cannot see the row.
         const account = code === 'not-found' ? await accountNow().catch(() => undefined) : undefined;
         if (code === 'not-found' && account === take.userId) return done('deleted');
-        setDiscardFailed(true);
-        if (code === 'signed-out') setActionProblem(code);
-        else setActionProblem(code === 'not-found' && account ? 'wrong-account' : 'not-discarded');
+        const why = code === 'signed-out' ? code : code === 'not-found' && account ? 'wrong-account' : 'not-discarded';
+        setActionProblem(why);
+        setDiscardProblem(why);
       }
     });
 
@@ -392,5 +394,5 @@ export function useListenFlow() {
   else if (ended && !problem) step = { at: 'saving' };
   else step = { at: 'ready', problem: problem ?? (machine.state === 'discarded' ? 'too-short' : null) };
 
-  return { step, acting, actionProblem, maybePublic, discardFailed, start, cancelStart, stop: recorder.stop, retry: advance, stillHere, signIn, post, discard, leave };
+  return { step, acting, actionProblem, maybePublic, discardProblem, start, cancelStart, stop: recorder.stop, retry: advance, stillHere, signIn, post, discard, leave };
 }

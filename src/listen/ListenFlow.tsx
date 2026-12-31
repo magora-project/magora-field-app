@@ -103,7 +103,8 @@ function faceOf(flow: Flow): Face {
   const signIn: Action = { label: 'Sign in', onPress: flow.signIn };
   const listenAgain: Action = { label: 'Listen again', onPress: flow.leave };
   const discard: Action = { id: 'discard', label: flow.acting === 'discarding' ? 'Discarding…' : 'Discard', onPress: flow.discard };
-  const askSignIn = ['signed-out', 'wrong-account', 'session-unread'].includes(flow.actionProblem ?? '') ? [signIn] : [];
+  const signInFor = (why: ActionProblem | null) => (['signed-out', 'wrong-account', 'session-unread'].includes(why ?? '') ? [signIn] : []);
+  const askSignIn = signInFor(flow.actionProblem);
 
   switch (step.at) {
     case 'ready': {
@@ -247,14 +248,16 @@ function faceOf(flow: Flow): Face {
         ],
       };
     }
-    case 'posted':
+    case 'posted': {
+      // Only of a discard that the news of the post overtook. No other problem matters any more.
+      const why = flow.discardProblem && (flow.actionProblem ?? flow.discardProblem);
       return {
         title: 'Posted',
         lines: [POSTED_LINE],
-        // Of a discard that the news of the post overtook. No other problem matters any more.
-        problem: flow.discardFailed ? problem : undefined,
-        actions: flow.discardFailed || flow.acting === 'discarding' ? [listenAgain, ...askSignIn, discard] : [listenAgain],
+        problem: why ? ACTION_PROBLEMS[why] : undefined,
+        actions: why || flow.acting === 'discarding' ? [listenAgain, ...signInFor(why), discard] : [listenAgain],
       };
+    }
     case 'discarded':
       return {
         title: 'Discarded',

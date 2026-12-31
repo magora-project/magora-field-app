@@ -927,6 +927,34 @@ describe('posted from the Journal while something else was under way', () => {
     expect(title('Discarded')).toBeTruthy();
   });
 
+  test('a failed discard keeps its reason through a post that is first unsure', async () => {
+    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Discard');
+    await news('maybe-posted');
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(/may be on the map/);
+    await news('posted');
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
+    expect(button('Discard')).toBeEnabled();
+  });
+
+  test('a post from here that only the Journal saw work still has its note asked for', async () => {
+    let lose: (error: Error) => void = () => {};
+    mockData.publishListen.mockReturnValue(new Promise((_yes, no) => (lose = no)));
+    await open();
+    await record();
+    mockData.fetchInsight.mockClear();
+    await press('Post to the map');
+    await news('posted');
+    await act(async () => lose(new ListenError('no-answer', 'slow')));
+    await flush();
+    expect(title('Posted')).toBeTruthy();
+    expect(mockData.fetchInsight.mock.calls).toEqual([['listen-1']]);
+  });
+
   test('another problem from before the news is not shown as one of a discard', async () => {
     mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
     await open();
