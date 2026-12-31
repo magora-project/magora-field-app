@@ -1,7 +1,8 @@
 import type { ExpoConfig } from 'expo/config';
 
 // The `local` EAS profile (eas.json) reaches a laptop's stack over plain http,
-// which Android refuses in a release build. iOS already allows it on a local network.
+// which Android refuses in a release build. Expo's iOS template already allows it to an IP
+// address (NSAllowsLocalNetworking).
 const localBuild = process.env.EXPO_PUBLIC_APP_ENV === 'local';
 
 // Google's map on Android needs a key, set only where the app is built (docs/android-map-key.md).
@@ -16,8 +17,18 @@ const config: ExpoConfig = {
   icon: './assets/images/icon.png',
   userInterfaceStyle: 'automatic',
   ios: {
+    // A bundle ID belongs to whichever Apple team registers it first, and a first try may use
+    // a free Apple Account. So a local build has its own, and leaves the real one for the
+    // team that will publish the app. The real one can change until the first upload to Apple.
+    bundleIdentifier: localBuild ? 'org.magora.field.local' : 'org.magora.field',
+    // The app's only encryption is iOS's own https, which is exempt from the export papers.
+    config: { usesNonExemptEncryption: false },
     infoPlist: {
       UIBackgroundModes: ['audio'],
+      // iOS asks before an app may reach a computer on the Wi-Fi. Only a local build does.
+      ...(localBuild && {
+        NSLocalNetworkUsageDescription: 'This test build of Magora gets its sample data from a Mac on your Wi-Fi, and sends your Listens there.',
+      }),
     },
   },
   android: androidMapKey ? { config: { googleMaps: { apiKey: androidMapKey } } } : {},

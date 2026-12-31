@@ -195,3 +195,31 @@ test('the Google Maps key reaches the Android manifest, and not the public setti
   });
   expect(run('public')).not.toContain('made-up');
 }, 60_000);
+
+// What the iPhone app is built with, as Expo writes it (docs/iphone-build.md).
+test.each(['local', 'staging'])('the iOS settings of a %s build', (appEnv) => {
+  const out = execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--type', 'introspect', '--json'], {
+    cwd: root,
+    env: { ...process.env, NODE_ENV: 'development', EXPO_PUBLIC_APP_ENV: appEnv, CI: '1', EXPO_NO_TELEMETRY: '1', EXPO_OFFLINE: '1' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).toString();
+  const { ios } = JSON.parse(out);
+  const isLocal = appEnv === 'local';
+  // A free Apple Account must never register the real one.
+  expect(ios.bundleIdentifier).toBe(isLocal ? 'org.magora.field.local' : 'org.magora.field');
+  expect(ios.infoPlist).toMatchObject({
+    UIBackgroundModes: ['audio'],
+    ITSAppUsesNonExemptEncryption: false,
+    NSMicrophoneUsageDescription: expect.stringContaining('listens'),
+    NSLocationWhenInUseUsageDescription: expect.stringContaining('location'),
+  });
+  expect('NSLocalNetworkUsageDescription' in ios.infoPlist).toBe(isLocal);
+  expect(ios.infoPlist).not.toHaveProperty('NSLocationAlwaysAndWhenInUseUsageDescription');
+}, 60_000);
+
+// `expo prebuild` rewrites these two when they are `expo start`, which would leave the
+// checkout changed after every iPhone build.
+test('an iPhone build leaves package.json as it is', () => {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  expect(scripts).toMatchObject({ ios: 'expo run:ios', android: 'expo run:android' });
+});
