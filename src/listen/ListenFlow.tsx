@@ -265,9 +265,10 @@ function faceOf(flow: Flow): Face {
           {
             'never-sent': 'The recording is deleted.',
             deleted: 'This Listen is deleted from your account.',
-            'maybe-sent': flow.maybePublic
-              ? 'The recording is deleted here. This Listen may still be in your account, and may be on the map.'
-              : 'The recording is deleted here. Part of the send may have worked, so a private copy of this Listen or its recording may still be on the server.',
+            // True whatever came of it, also when it is posted from the Journal later, or when
+            // another account is signed in, whose Journal would not have it.
+            'maybe-sent':
+              'The recording is deleted here, but part of the send may have worked. Your Journal, in the account you recorded this with, shows whether this Listen is still there and whether it is posted. Its recording may also still be on the server.',
           }[step.left],
         ],
         actions: [listenAgain],

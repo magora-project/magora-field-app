@@ -117,8 +117,6 @@ export function useListenFlow() {
   const [settled, setSettled] = useState<Machine | null>(null);
 
   const current = useRef<Take | null>(null);
-  /** The id of a take that was let go while it was not known what of it is on the server. */
-  const letGo = useRef<string | null>(null);
   const began = useRef<Pick<Take, 'detectedAt' | 'deviceInfo' | 'userId'> | null>(null);
   /** The length at the last moment the take was seen recording, in ms. */
   const lastSeen = useRef(0);
@@ -257,8 +255,6 @@ export function useListenFlow() {
   useEffect(
     () =>
       onPostNews('journal', (id, news) => {
-        // It may be public after all. What is left on the screen says so.
-        if (letGo.current === id) setMaybePublic(true);
         const take = current.current;
         // Once known to be posted, a later doubt changes nothing.
         if (take?.id !== id || (take.news === 'posted' && news !== 'posted')) return;
@@ -299,7 +295,6 @@ export function useListenFlow() {
   /** Back to Ready. The finished take, if it was sent, stays in the account as it is. */
   const leave = () => {
     current.current = null;
-    letGo.current = null;
     setLater(null);
     setActionProblem(null);
     setMaybePublic(false);
@@ -357,7 +352,6 @@ export function useListenFlow() {
       const done = (left: Extract<Step, { at: 'discarded' }>['left']) => {
         show(take, { at: 'discarded', left });
         current.current = null;
-        if (left === 'maybe-sent') letGo.current = take.id;
         if (!take.sent) deleteAudio(take.uri);
       };
       if (!take.tried) return done('never-sent');

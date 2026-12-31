@@ -356,7 +356,7 @@ describe('sending', () => {
     expect(mockDeleted).toEqual([FILE]);
     expect(title('Discarded')).toBeTruthy();
     // The upload may have worked, and nobody but the server can delete that.
-    expect(screen.getByText(/may still be on the server/)).toBeTruthy();
+    expect(screen.getByText(/part of the send may have worked.*may also still be on the server/)).toBeTruthy();
   });
 
   test('offline, a failed send can still be discarded, and it says what is not known', async () => {
@@ -366,7 +366,7 @@ describe('sending', () => {
     await record();
     await press('Discard');
     expect(mockDeleted).toEqual([FILE]);
-    expect(screen.getByText(/may still be on the server/)).toBeTruthy();
+    expect(screen.getByText(/part of the send may have worked.*may also still be on the server/)).toBeTruthy();
     await press('Listen again');
     expect(button('Start listening')).toBeEnabled();
   });
@@ -955,22 +955,20 @@ describe('posted from the Journal while something else was under way', () => {
     expect(mockData.fetchInsight.mock.calls).toEqual([['listen-1']]);
   });
 
-  test.each(['posted', 'maybe-posted'] as const)('a take that was let go unsure is not called private once the Journal posts it (%s)', async (what) => {
+  test('a take that was let go unsure claims nothing about it, and points to the Journal that knows', async () => {
     mockData.sendListen.mockRejectedValue(new Error('lost'));
     mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
-    expect(screen.getByText(/a private copy of this Listen/)).toBeTruthy();
-    await news(what);
-    await flush();
+    const left = /Your Journal, in the account you recorded this with, shows whether this Listen is still there and whether it is posted\./;
+    expect(screen.getByText(left)).toBeTruthy();
     expect(screen.queryByText(/private/)).toBeNull();
-    expect(screen.getByText(/may be on the map/)).toBeTruthy();
-    // The next take starts clean, and news of the last one is not about it.
-    await press('Listen again');
+    // Still true once it is posted from there.
     await news('posted');
     await flush();
-    expect(button('Start listening')).toBeEnabled();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(left)).toBeTruthy();
   });
 
   test('another problem from before the news is not shown as one of a discard', async () => {
