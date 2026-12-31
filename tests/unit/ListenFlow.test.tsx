@@ -971,6 +971,18 @@ describe('posted from the Journal while something else was under way', () => {
     expect(screen.getByText(left)).toBeTruthy();
   });
 
+  test('a take found to be deleted is not called posted by late news', async () => {
+    mockData.publishListen.mockRejectedValue(new ListenError('not-found', 'gone'));
+    await open();
+    await record();
+    await press('Post to the map');
+    expect(title('Discarded')).toBeTruthy();
+    await news('posted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText('This Listen is deleted from your account.')).toBeTruthy();
+  });
+
   test('another problem from before the news is not shown as one of a discard', async () => {
     mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
     await open();

@@ -333,7 +333,12 @@ export function useListenFlow() {
         if (code === 'not-found') {
           // Its own account cannot see it either: an earlier discard did work.
           const account = await accountNow().catch(() => undefined);
-          if (account === take.userId) return show(take, { at: 'discarded', left: 'deleted' });
+          if (account === take.userId) {
+            show(take, { at: 'discarded', left: 'deleted' });
+            // As after a discard: late news of a post must not replace this.
+            current.current = null;
+            return;
+          }
           return setActionProblem(account === undefined ? 'session-unread' : 'wrong-account');
         }
         if (take.news === 'posted') {
