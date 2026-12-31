@@ -78,7 +78,7 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   news?: Exclude<PostNews, 'deleted'>;
   /** It was discarded in the Journal, and is no longer the current one. */
   deleted?: boolean;
-  /** How many sends got as far as making its row. After the first, one can make it again. */
+  /** How many sends got as far as making its row. */
   inserts?: number;
   /** `advance` is at work on it. */
   busy?: boolean;
@@ -92,6 +92,12 @@ function deleteAudio(uri: string): void {
     // Already gone.
   }
 }
+
+/**
+ * Whether its row can be there although it was discarded. The first insert made the row that was
+ * discarded, so only a later one can make it again.
+ */
+const canBeBack = ({ inserts = 0 }: Take) => inserts > 1;
 
 /**
  * Deletes a row that a send can have made again after it was discarded. Not `discardListen`: one
@@ -175,7 +181,6 @@ export function useListenFlow() {
     const take = current.current;
     if (!take || take.busy) return;
     take.busy = true;
-    const inserts = take.inserts ?? 0;
     try {
       if (!take.spot) {
         show(take, { at: 'locating' });
@@ -200,7 +205,7 @@ export function useListenFlow() {
             createListen: async (row) => {
               // It would make the row again.
               if (take.deleted) throw new Error('Discarded meanwhile');
-              take.inserts = inserts + 1;
+              take.inserts = (take.inserts ?? 0) + 1;
               await createListen(row);
             },
           },
@@ -223,8 +228,8 @@ export function useListenFlow() {
       take.busy = false;
       // Unmounted meanwhile, so nothing can send it any more.
       if (current.current !== take && !take.sent) deleteAudio(take.uri);
-      // Discarded during this insert, which can have made the row, also if it got no answer.
-      if (take.deleted && take.inserts !== inserts) deleteAgain(take);
+      // Discarded meanwhile, and now nothing more can make the row.
+      if (take.deleted && canBeBack(take)) deleteAgain(take);
     }
     if (current.current === take && take.news !== 'posted') await hear(take);
   }, [hear, show]);
@@ -290,14 +295,11 @@ export function useListenFlow() {
   const dropDeleted = useCallback(
     (take: Take) => {
       take.deleted = true;
-      // A retry can have made the row again after the server deleted it, and have ended before
-      // that was known here.
-      const again = !take.busy && (take.inserts ?? 0) > 1;
-      // A send under way could still do so. `advance` prevents that if it can, and else deletes
-      // the row. Either delete can fail.
-      show(take, { at: 'discarded', left: take.busy || again ? 'maybe-sent' : 'deleted' });
+      // A retry, under way or ended, can have made the row again before this was known here. It is
+      // deleted once no send is under way, but that can fail.
+      show(take, { at: 'discarded', left: take.busy || canBeBack(take) ? 'maybe-sent' : 'deleted' });
       current.current = null;
-      if (again) deleteAgain(take);
+      if (!take.busy && canBeBack(take)) deleteAgain(take);
       // At work, `advance` may still be reading the file, and deletes it after.
       if (!take.sent && !take.busy) deleteAudio(take.uri);
     },

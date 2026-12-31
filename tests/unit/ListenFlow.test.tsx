@@ -1241,6 +1241,24 @@ describe('discarded from the Journal', () => {
     stop();
   });
 
+  test('during the upload of a third send: the row that the second can have made is deleted, once', async () => {
+    const second = await retryHeldAt('createListen');
+    await act(async () => second.reject(new ListenError('no-answer', 'slow')));
+    await flush();
+    const upload = Promise.withResolvers<unknown>();
+    mockData.uploadAudio.mockReturnValueOnce(upload.promise);
+    await press('Try again');
+    await news('deleted');
+    await flush();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    await act(async () => upload.resolve('me/listen-1.m4a'));
+    await flush();
+    expect(mockData.createListen).toHaveBeenCalledTimes(2);
+    expect(mockDiscardPrivate.mock.calls).toEqual([['me', 'listen-1']]);
+    expect(mockDeleted).toEqual([FILE]);
+  });
+
   test('a row that is posted before the late insert is cleaned up stays, and nothing false is said', async () => {
     const { all, stop } = told();
     const insert = await retryHeldAt('createListen');
