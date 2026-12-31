@@ -9,6 +9,7 @@ import Listen from '../../app/(tabs)/listen';
 import SignIn from '../../app/sign-in';
 import config from '../../app.config';
 import { ListenError, type PollResult } from '../../src/data/listen';
+import { ReadError } from '../../src/data/read';
 import { onPostNews, tellPostNews } from '../../src/listen/postNews';
 import type { Recorder } from '../../src/listen/useRecorder';
 
@@ -25,9 +26,12 @@ const mockData = {
   createListen: jest.fn(),
 };
 const mockDiscardPrivate = jest.fn();
+/** What the server has of one Listen, as read after a discard that failed. */
+const mockMyListen = jest.fn();
 jest.mock('../../src/data/journal', () => ({
   ...jest.requireActual('../../src/data/journal'),
   discardPrivate: (...args: unknown[]) => mockDiscardPrivate(...args),
+  myListen: (...args: unknown[]) => mockMyListen(...args),
 }));
 let mockIds = 0;
 jest.mock('../../src/data/listen', () => {
@@ -106,6 +110,8 @@ const FILE = 'file:///cache/take-1.m4a';
 const SPOT = { coords: { latitude: 29.2512345, longitude: -103.2498765, accuracy: 30 } };
 const NEEDS_LOCATION = "Magora needs this spot's location to hear who's here.";
 const CONSENT = 'Post to the map? Your pin is rounded to about a block.';
+const IS_POSTED = 'This Listen is posted, so it was not discarded.';
+const NOT_CONFIRMED = 'We could not confirm that it was discarded. Check your connection, then try again.';
 const STILL = "Still listening — we'll keep checking";
 
 const none = () => null;
@@ -193,6 +199,7 @@ beforeEach(() => {
   mockData.uploadAudio.mockReset().mockResolvedValue('me/listen-1.m4a');
   mockData.createListen.mockReset().mockResolvedValue(undefined);
   mockDiscardPrivate.mockReset().mockResolvedValue(undefined);
+  mockMyListen.mockReset().mockRejectedValue(new ReadError('unreachable'));
   logs.forEach((spy) => spy.mockClear());
 });
 
@@ -359,11 +366,12 @@ describe('sending', () => {
 
   test('discarding after a failed send also removes a row that did get through', async () => {
     mockData.sendListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
-    mockData.discardListen.mockRejectedValue(new ListenError('not-found', 'none'));
+    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'none'));
+    mockMyListen.mockResolvedValue(null);
     await open();
     await record();
     await press('Discard');
-    expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
+    expect(mockDiscardPrivate).toHaveBeenCalledWith('me', 'listen-1');
     expect(mockDeleted).toEqual([FILE]);
     expect(title('Discarded')).toBeTruthy();
     // The upload may have worked, and nobody but the server can delete that.
@@ -372,7 +380,7 @@ describe('sending', () => {
 
   test('offline, a failed send can still be discarded, and it says what is not known', async () => {
     mockData.sendListen.mockRejectedValue(new TypeError('Network request failed'));
-    mockData.discardListen.mockRejectedValue(new TypeError('Network request failed'));
+    mockDiscardPrivate.mockRejectedValue(new TypeError('Network request failed'));
     await open();
     await record();
     await press('Discard');
@@ -818,7 +826,7 @@ describe('the result', () => {
     expect(screen.queryByRole('button', { name: 'Post to the map' })).toBeNull();
     expect(mockData.fetchInsight).not.toHaveBeenCalled();
     await press('Discard');
-    expect(mockData.discardListen).toHaveBeenCalledWith('listen-1');
+    expect(mockDiscardPrivate).toHaveBeenCalledWith('me', 'listen-1');
   });
 
   test('an insight that comes late does not land on the next result', async () => {
@@ -891,7 +899,7 @@ describe('posted from the Journal while something else was under way', () => {
   test('a discard that then fails leaves it posted, and says that the discard is not sure', async () => {
     let refuse: (error: Error) => void = () => {};
     mockData.pollListen.mockResolvedValueOnce({ status: 'timeout' }).mockResolvedValue({ status: 'complete', species: [WREN] });
-    mockData.discardListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no))).mockResolvedValue(undefined);
+    mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
     await open();
     await record();
     await press('Discard');
@@ -906,7 +914,7 @@ describe('posted from the Journal while something else was under way', () => {
   });
 
   test('a discard that failed before the news is not forgotten', async () => {
-    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
@@ -922,7 +930,7 @@ describe('posted from the Journal while something else was under way', () => {
 
   test('a discard that fails for want of the account says so, and can be tried again after signing in', async () => {
     let refuse: (error: Error) => void = () => {};
-    mockData.discardListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    mockDiscardPrivate.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
     await open();
     await record();
     await press('Discard');
@@ -939,7 +947,7 @@ describe('posted from the Journal while something else was under way', () => {
   });
 
   test('a failed discard keeps its reason through a post that is first unsure', async () => {
-    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
@@ -968,7 +976,7 @@ describe('posted from the Journal while something else was under way', () => {
 
   test('a take that was let go unsure claims nothing about it, and points to the Journal that knows', async () => {
     mockData.sendListen.mockRejectedValue(new Error('lost'));
-    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
@@ -1276,7 +1284,7 @@ describe('discarded from the Journal', () => {
 
   test('the Journal is told of a discard here, and only once it is sure', async () => {
     const { all, stop } = told();
-    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
@@ -1299,13 +1307,381 @@ describe('discarded from the Journal', () => {
   test('but not of a take that was never sent, or may have been', async () => {
     const { all, stop } = told();
     mockData.sendListen.mockRejectedValue(new Error('lost'));
-    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
     await open();
     await record();
     await press('Discard');
     expect(title('Discarded')).toBeTruthy();
     expect(all).toEqual([]);
     stop();
+  });
+});
+
+describe('discarding', () => {
+  const news = (what: 'posted' | 'maybe-posted' | 'deleted') => act(async () => tellPostNews('journal', 'listen-1', what));
+  const told: unknown[] = [];
+  let stop = () => {};
+  beforeEach(() => {
+    told.length = 0;
+    stop = onPostNews('listen', (...one) => told.push(one));
+  });
+  afterEach(() => stop());
+
+  /** The Listen as the server has it. */
+  const row = (published: boolean) => ({ id: 'listen-1', status: 'complete', published, session_id: null });
+  const failures: [string, () => Error][] = [
+    ['not-found', () => new ListenError('not-found', 'none')],
+    ['no-answer', () => new ListenError('no-answer', 'slow')],
+    ['a network error', () => new TypeError('Network request failed')],
+    ['a refusal', () => Object.assign(new Error('refused'), { code: '42501' })],
+  ];
+  const alert = () => screen.getByRole('alert');
+  const isDiscarded = () => screen.queryByRole('header', { name: 'Discarded' }) !== null;
+  /** What is shown once it is known to be posted. */
+  function expectPosted() {
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.getByText(IS_POSTED)).toBeTruthy();
+    // It was not posted from here.
+    expect(screen.queryByText(/Thank you/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Discard|Keep it private|Post to the map/ })).toBeNull();
+  }
+
+  describe('one that the screen offers as private', () => {
+    test('it asks the server to delete it only if it is private, and this account\'s', async () => {
+      await open();
+      await record();
+      await press('Discard');
+      expect(mockDiscardPrivate.mock.calls).toEqual([['me', 'listen-1']]);
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+      expect(screen.getByText('This Listen is deleted from your account.')).toBeTruthy();
+      expect(told).toEqual([['listen-1', 'deleted']]);
+    });
+
+    test.each(failures)('%s, and it is posted: it stays, and the tab and the Journal say so', async (_name, error) => {
+      mockDiscardPrivate.mockRejectedValue(error());
+      mockMyListen.mockResolvedValue(row(true));
+      await open();
+      await record();
+      await press('Discard');
+      expect(mockMyListen).toHaveBeenCalledWith('me', 'listen-1');
+      expectPosted();
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+      expect(told).toEqual([['listen-1', 'posted']]);
+      // The Journal reads again, and tells it back.
+      await news('posted');
+      await flush();
+      expectPosted();
+      // The next take starts clean.
+      await press('Listen again');
+      await record('file:///cache/take-2.m4a');
+      expect(button('Keep it private')).toBeEnabled();
+      await press('Post to the map');
+      expect(screen.getByText(/Thank you/)).toBeTruthy();
+      expect(screen.queryByText(IS_POSTED)).toBeNull();
+    });
+
+    test.each(failures)('%s, and it is no longer there: discarded', async (_name, error) => {
+      mockDiscardPrivate.mockRejectedValue(error());
+      mockMyListen.mockResolvedValue(null);
+      await open();
+      await record();
+      await press('Discard');
+      expect(screen.getByText('This Listen is deleted from your account.')).toBeTruthy();
+      expect(told).toEqual([['listen-1', 'deleted']]);
+    });
+
+    test.each([...failures.map(([name, error]) => [name, error, true] as const), ...failures.map(([name, error]) => [name, error, false] as const)])(
+      '%s, and it is still private or cannot be read: not discarded, and a second try has the same filter',
+      async (_name, error, canRead) => {
+        mockDiscardPrivate.mockRejectedValueOnce(error());
+        if (canRead) mockMyListen.mockResolvedValue(row(false));
+        await open();
+        await record();
+        await press('Discard');
+        expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+        expect(title('1 voice at this spot')).toBeTruthy();
+        expect(button('Keep it private')).toBeEnabled();
+        expect(told).toEqual([]);
+        await press('Discard');
+        expect(isDiscarded()).toBe(true);
+        expect(mockDiscardPrivate).toHaveBeenCalledTimes(2);
+        expect(mockData.discardListen).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      ['whose result takes long', { status: 'timeout' }, STILL],
+      ['that could not be heard', { status: 'failed' }, 'We could not hear this one'],
+      ['with no voices', { status: 'complete', species: [] }, 'No voices we could name at this spot'],
+    ] as [string, PollResult, string][])('also one %s', async (_name, result, name) => {
+      mockData.pollListen.mockResolvedValue(result);
+      mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+      mockMyListen.mockResolvedValue(row(true));
+      await open();
+      await record();
+      expect(title(name)).toBeTruthy();
+      await press('Discard');
+      expectPosted();
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+      // Nor does a result that comes later take its place.
+      mockData.pollListen.mockResolvedValue({ status: 'complete', species: [WREN] });
+      await act(() => jest.advanceTimersByTimeAsync(60_000));
+      expectPosted();
+    });
+
+    test('news of a post comes while it is deleted: it stays, and is not called unsure', async () => {
+      const slow = Promise.withResolvers<void>();
+      mockDiscardPrivate.mockReturnValue(slow.promise);
+      mockMyListen.mockResolvedValue(row(true));
+      await open();
+      await record();
+      await press('Discard');
+      await news('posted');
+      await act(async () => slow.reject(new ListenError('not-found', 'posted')));
+      await flush();
+      expectPosted();
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+    });
+
+    test('news that it was discarded comes while it is deleted: discarded', async () => {
+      const slow = Promise.withResolvers<void>();
+      mockDiscardPrivate.mockReturnValue(slow.promise);
+      await open();
+      await record();
+      await press('Discard');
+      await news('deleted');
+      await act(async () => slow.reject(new ListenError('not-found', 'gone')));
+      await flush();
+      expect(isDiscarded()).toBe(true);
+      expect(screen.queryByRole('alert')).toBeNull();
+      await press('Listen again');
+      expect(button('Start listening')).toBeEnabled();
+    });
+
+    test('its note is asked for, as a post from the Journal may still wait for its answer', async () => {
+      mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+      mockMyListen.mockResolvedValue(row(true));
+      await open();
+      await record();
+      mockData.fetchInsight.mockClear();
+      await press('Discard');
+      expect(mockData.fetchInsight.mock.calls).toEqual([['listen-1']]);
+    });
+  });
+
+  describe('after a post that could not be confirmed', () => {
+    const MAYBE = 'We could not confirm the post, so it may be on the map. Post again to be sure, or discard it.';
+    async function postUnconfirmed() {
+      mockData.publishListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+      await open();
+      await record();
+      await press('Post to the map');
+      expect(alert()).toHaveTextContent(MAYBE);
+      told.length = 0;
+    }
+
+    test('it is deleted, posted or not', async () => {
+      await postUnconfirmed();
+      await press('Discard');
+      expect(mockData.discardListen.mock.calls).toEqual([['listen-1']]);
+      expect(mockDiscardPrivate).not.toHaveBeenCalled();
+      expect(isDiscarded()).toBe(true);
+      expect(told).toEqual([['listen-1', 'deleted']]);
+    });
+
+    test.each([true, false])('a discard that fails (posted: %s) can be tried again, and still deletes it', async (published) => {
+      await postUnconfirmed();
+      mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+      mockMyListen.mockResolvedValue(row(published));
+      await press('Discard');
+      expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+      expect(screen.queryByText(IS_POSTED)).toBeNull();
+      expect(told).toEqual([]);
+      await press('Discard');
+      expect(isDiscarded()).toBe(true);
+      expect(mockData.discardListen).toHaveBeenCalledTimes(2);
+      expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    });
+
+    test('also when the news of that post overtakes the discard', async () => {
+      await postUnconfirmed();
+      const slow = Promise.withResolvers<void>();
+      mockData.discardListen.mockReturnValueOnce(slow.promise);
+      mockMyListen.mockResolvedValue(row(true));
+      await press('Discard');
+      await news('posted');
+      await act(async () => slow.reject(new ListenError('no-answer', 'slow')));
+      await flush();
+      expect(title('Posted')).toBeTruthy();
+      expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+      await press('Discard');
+      expect(isDiscarded()).toBe(true);
+      expect(mockData.discardListen).toHaveBeenCalledTimes(2);
+      expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    });
+
+    test('also after a second post that was not sent', async () => {
+      await postUnconfirmed();
+      mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
+      await press('Post to the map');
+      expect(alert()).toHaveTextContent(/signed out/);
+      await press('Discard');
+      expect(mockData.discardListen).toHaveBeenCalledTimes(1);
+      expect(isDiscarded()).toBe(true);
+    });
+
+    test('and one that may have been posted from the Journal, which this screen says too', async () => {
+      await open();
+      await record();
+      await news('maybe-posted');
+      await flush();
+      expect(alert()).toHaveTextContent(MAYBE);
+      await press('Discard');
+      expect(mockData.discardListen).toHaveBeenCalledTimes(1);
+      expect(isDiscarded()).toBe(true);
+    });
+
+    test('nothing by that id: discarded only if the account is still the same', async () => {
+      await postUnconfirmed();
+      mockData.discardListen.mockRejectedValue(new ListenError('not-found', 'gone'));
+      mockMyListen.mockImplementationOnce(async () => {
+        mockAuthState = signedInAs(sessionOf('someone-else'));
+        return null;
+      });
+      await press('Discard');
+      expect(isDiscarded()).toBe(false);
+      mockAuthState = signedInAs(ME);
+      mockMyListen.mockResolvedValue(null);
+      await press('Discard');
+      expect(isDiscarded()).toBe(true);
+    });
+  });
+
+  describe('a take whose send failed', () => {
+    const MAYBE_SENT = /^The recording is deleted here, but part of the send may have worked\./;
+    async function failToSend() {
+      mockData.sendListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      await open();
+      await record();
+      expect(title('Not sent')).toBeTruthy();
+    }
+
+    test('it did arrive, and is private: deleted, there and here', async () => {
+      await failToSend();
+      await press('Discard');
+      expect(mockDiscardPrivate.mock.calls).toEqual([['me', 'listen-1']]);
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+      expect(screen.getByText('This Listen is deleted from your account.')).toBeTruthy();
+      expect(mockDeleted).toEqual([FILE]);
+      expect(told).toEqual([['listen-1', 'deleted']]);
+    });
+
+    test('it did arrive, and was posted: it stays, and its file here goes', async () => {
+      await failToSend();
+      mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+      mockMyListen.mockResolvedValue(row(true));
+      await press('Discard');
+      expectPosted();
+      expect(mockDeleted).toEqual([FILE]);
+      expect(told).toEqual([['listen-1', 'posted']]);
+      await press('Listen again');
+      expect(button('Start listening')).toBeEnabled();
+    });
+
+    test.each([
+      ['it cannot be read', new ReadError('unreachable')],
+      ['it is still there', row(false)],
+      ['it is not there', null],
+    ])('%s: let go, and it says what is not known', async (_name, read) => {
+      await failToSend();
+      mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      if (read instanceof Error) mockMyListen.mockRejectedValue(read);
+      else mockMyListen.mockResolvedValue(read);
+      await press('Discard');
+      expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+      expect(mockDeleted).toEqual([FILE]);
+      expect(told).toEqual([]);
+    });
+
+    test.each([
+      ['signed out', signedInAs(null)],
+      ['with another account', signedInAs(sessionOf('someone-else'))],
+      ['when the session cannot be read', { data: { session: null }, error: new Error('offline') }],
+    ])('%s: let go too', async (_name, auth) => {
+      await failToSend();
+      mockAuthState = auth;
+      await press('Discard');
+      expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+      expect(mockDiscardPrivate).not.toHaveBeenCalled();
+      expect(mockData.discardListen).not.toHaveBeenCalled();
+      expect(mockDeleted).toEqual([FILE]);
+      expect(told).toEqual([]);
+    });
+
+    test('when nothing answers, it is not stuck', async () => {
+      await failToSend();
+      mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      mockGetSession.mockImplementationOnce(async () => mockAuthState).mockImplementation(pending);
+      await press('Discard');
+      expect(button('Discarding…')).toBeDisabled();
+      await act(() => jest.advanceTimersByTimeAsync(15_000));
+      await flush();
+      expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+      expect(button('Listen again')).toBeEnabled();
+    });
+  });
+
+  describe('an account that changes is never told "Discarded"', () => {
+    const OTHER = signedInAs(sessionOf('someone-else'));
+
+    test.each([
+      ['signed out', signedInAs(null), /signed out/],
+      ['another account', OTHER, /another account/],
+      ['a session that cannot be read', { data: { session: null }, error: new Error('offline') }, /could not check your sign-in/],
+    ])('before the delete (%s): nothing is sent, and it says why', async (_name, auth, why) => {
+      await open();
+      await record();
+      mockAuthState = auth;
+      await press('Discard');
+      expect(alert()).toHaveTextContent(why);
+      expect(button('Sign in')).toBeEnabled();
+      expect(mockDiscardPrivate).not.toHaveBeenCalled();
+      expect(told).toEqual([]);
+      mockAuthState = signedInAs(ME);
+      await press('Discard');
+      expect(isDiscarded()).toBe(true);
+    });
+
+    test('during the delete', async () => {
+      const slow = Promise.withResolvers<void>();
+      mockDiscardPrivate.mockReturnValueOnce(slow.promise);
+      mockMyListen.mockResolvedValue(null);
+      await open();
+      await record();
+      await press('Discard');
+      mockAuthState = OTHER;
+      await act(async () => slow.reject(new ListenError('not-found', 'none')));
+      await flush();
+      expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+      expect(isDiscarded()).toBe(false);
+      expect(told).toEqual([]);
+    });
+
+    test('while the Listen is read', async () => {
+      const slow = Promise.withResolvers<null>();
+      mockDiscardPrivate.mockRejectedValueOnce(new ListenError('not-found', 'none'));
+      mockMyListen.mockReturnValueOnce(slow.promise);
+      await open();
+      await record();
+      await press('Discard');
+      mockAuthState = OTHER;
+      await act(async () => slow.resolve(null));
+      await flush();
+      expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+      expect(isDiscarded()).toBe(false);
+      expect(told).toEqual([]);
+    });
   });
 });
 
@@ -1405,9 +1781,10 @@ describe('posting', () => {
   });
 
   test('a discard that fails keeps the result, and a repeat that finds nothing is done', async () => {
-    mockData.discardListen
+    mockDiscardPrivate
       .mockRejectedValueOnce(new ListenError('no-answer', 'slow'))
       .mockRejectedValueOnce(new ListenError('not-found', 'gone'));
+    mockMyListen.mockRejectedValueOnce(new ReadError('unreachable')).mockResolvedValue(null);
     await open();
     await record();
     await press('Discard');
@@ -1418,7 +1795,7 @@ describe('posting', () => {
   });
 
   test('posting a Listen that an unanswered discard did delete says it is discarded', async () => {
-    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
     mockData.publishListen.mockRejectedValue(new ListenError('not-found', 'gone'));
     await open();
     await record();
@@ -1428,7 +1805,7 @@ describe('posting', () => {
   });
 
   test('not found on another account is not a discard', async () => {
-    mockData.discardListen.mockRejectedValue(new ListenError('not-found', 'not yours'));
+    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'not yours'));
     await open();
     await record();
     mockAuthState = signedInAs(sessionOf('someone-else'));

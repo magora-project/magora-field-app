@@ -116,18 +116,39 @@ test('listen loop on web', async ({ page }) => {
   expect(posted.species[0].common_name).toBe('Cactus Wren');
 });
 
-test('a signed-in take can be discarded', async ({ page }) => {
+/** Signs in without the screens, and goes to the Listen tab. */
+async function openSignedIn(page: Page) {
   const session = await signInWithEmailOtp(TEST_EMAIL);
   // Where supabase-js keeps a session on web.
   const key = `sb-${new URL(supabaseUrl()).hostname.split('.')[0]}-auth-token`;
   await page.evaluate(([name, value]) => localStorage.setItem(name, value), [key, JSON.stringify(session)]);
   await page.reload();
   await openListen(page);
+}
+
+test('a signed-in take can be discarded', async ({ page }) => {
+  await openSignedIn(page);
   await record(page);
   await expect(page.getByRole('heading', { name: '1 voice at this spot' })).toBeVisible({ timeout: 20_000 });
   await button(page, 'Discard').click();
   await expect(page.getByRole('heading', { name: 'Discarded' })).toBeVisible();
   expect(await madeListens()).toEqual([]);
+});
+
+test('a take that was posted somewhere else is not discarded', async ({ page }) => {
+  await openSignedIn(page);
+  await record(page);
+  await expect(page.getByRole('heading', { name: '1 voice at this spot' })).toBeVisible({ timeout: 20_000 });
+  const [{ id }] = await madeListens();
+  // As from the portal: this tab still offers it as private.
+  const { error } = await serviceClient().from('mobile_detections').update({ published: true }).eq('id', id);
+  expect(error).toBeNull();
+  await expect(button(page, 'Keep it private')).toBeVisible();
+  await button(page, 'Discard').click();
+  await expect(page.getByRole('heading', { name: 'Posted' })).toBeVisible();
+  await expect(page.getByText('This Listen is posted, so it was not discarded.')).toBeVisible();
+  await expect(button(page, 'Discard')).toHaveCount(0);
+  expect(await publicListen(id)).toHaveLength(1);
 });
 
 test('every tab renders', async ({ page }) => {

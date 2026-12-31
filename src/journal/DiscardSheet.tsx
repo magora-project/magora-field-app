@@ -1,4 +1,4 @@
-import { ACCOUNT_PROBLEMS, DELETED_LINE } from '../listen/consent';
+import { ACCOUNT_PROBLEMS, DELETED_LINE, NOT_DISCARDED_LINE } from '../listen/consent';
 import { Sheet, type SheetButton } from './Sheet';
 import type { AskedDiscard } from './useJournal';
 import { madeLine, titleOf } from './words';
@@ -21,7 +21,7 @@ const PROBLEMS: Record<NonNullable<AskedDiscard['problem']>, string> = {
 
 function linesOf({ listen, step }: AskedDiscard): string[] {
   if (step === 'discarded') return [DELETED_LINE];
-  if (step === 'posted') return ['This Listen is posted, so it was not discarded.'];
+  if (step === 'posted') return [NOT_DISCARDED_LINE];
   return [
     titleOf(listen),
     madeLine(listen),
