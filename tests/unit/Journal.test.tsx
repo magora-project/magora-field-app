@@ -2,7 +2,7 @@
 // tests/contract/journal.contract.test.ts, and the web build in tests/smoke/journal.smoke.spec.ts.
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
-import { AccessibilityInfo, AppState, Platform } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, StyleSheet } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabsLayout from '../../app/(tabs)/_layout';
@@ -140,7 +140,8 @@ beforeEach(() => {
   mockAuth.getSession.mockReset().mockImplementation(async () => ({ data: { session: mockAuth.session }, error: null }));
   mockData.myListens.mockReset().mockResolvedValue([]);
   mockData.myListen.mockReset().mockResolvedValue(null);
-  mockData.discardPrivate.mockReset().mockResolvedValue(undefined);
+  // As on the server: the next read no longer has it.
+  mockData.discardPrivate.mockReset().mockImplementation(async () => void mockData.myListens.mockResolvedValue([]));
   mockData.publishListen.mockReset().mockResolvedValue(undefined);
   mockData.fetchInsight.mockReset().mockResolvedValue(null);
   [...logs, announce, focus, appState].forEach((spy) => spy.mockClear());
@@ -897,6 +898,10 @@ describe('discarding', () => {
       ),
     ).toBeTruthy();
     expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    // Keeping it is the main button, not discarding it.
+    const fill = (name: string) => StyleSheet.flatten(button(name).props.style).backgroundColor;
+    expect(fill('Keep it')).toBeTruthy();
+    expect(fill(DISCARD)).toBeUndefined();
     mockData.myListens.mockResolvedValue([]);
     await press(DISCARD);
     expect(mockData.discardPrivate.mock.calls).toEqual([[ANA, row.id]]);
@@ -948,6 +953,7 @@ describe('discarding', () => {
     await press('Keep it');
     expect(title(ASK_DISCARD)).toBeTruthy();
     expect(mockData.discardPrivate).toHaveBeenCalledTimes(1);
+    mockData.myListens.mockResolvedValue([]);
     await act(async () => slow.resolve());
     expect(title('Discarded')).toBeTruthy();
   });
@@ -1113,6 +1119,20 @@ describe('discarding', () => {
     mockData.myListens.mockResolvedValue([row]);
     await leaveAndComeBack();
     expect(screen.getByText(NAME)).toBeTruthy();
+  });
+
+  test('made again by a send from the Listen tab: the open answer does not go on saying that it is deleted', async () => {
+    const { row } = await ask();
+    // The read that follows the delete has it.
+    mockData.discardPrivate.mockResolvedValue(undefined);
+    await press(DISCARD);
+    expect(screen.queryByText('Discarded')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(STILL_THERE);
+    // The Listen tab then deletes it.
+    mockData.myListens.mockResolvedValue([]);
+    await act(async () => tellPostNews('listen', row.id, 'deleted'));
+    await settle();
+    expect(title('Discarded')).toBeTruthy();
   });
 
   test('a post and a discard never run together', async () => {
@@ -1326,6 +1346,16 @@ describe('discarding', () => {
       mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
       await front();
       expect(screen.getByText(IS_POSTED)).toBeTruthy();
+    });
+
+    test('found posted by a read while the discard runs: no post from here worked, so no note is asked for', async () => {
+      mockData.discardPrivate.mockReturnValue(new Promise(() => {}));
+      const { row } = await ask();
+      await press(DISCARD);
+      mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
+      await front();
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(mockData.fetchInsight).not.toHaveBeenCalled();
     });
 
     test('posted there while the discard runs, which then can learn nothing: it stays posted', async () => {

@@ -190,7 +190,7 @@ test('discard from the Journal', async ({ page }) => {
   await button(page, 'Done').click();
   await expect(page.getByText('You have 1 Listen.')).toBeVisible();
   await expect(page.getByText('Elf Owl')).toHaveCount(0);
-  await expect(page.getByText('Cactus Wren')).toBeVisible();
+  await expect(inFront(page, 'Cactus Wren')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Journal' })).toBeFocused();
   const { data, error } = await serviceClient().from('mobile_detections').select('id').in('id', [owl, wren]);
   expect(error).toBeNull();

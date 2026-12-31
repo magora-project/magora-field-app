@@ -165,7 +165,10 @@ export function useJournal() {
         setAsked((last) => {
           const listen = last && listens.find(({ id }) => id === last.listen.id);
           if (!listen) return last;
-          return listen.published ? { ...last, listen, step: 'posted' } : { ...last, listen };
+          if (listen.published) return { ...last, listen, step: 'posted' };
+          // Made again by a send from the Listen tab, which then deletes it, if it can.
+          if (last.step === 'discarded') return { ...last, listen, step: 'failed', problem: 'still-there' };
+          return { ...last, listen };
         });
       } catch (error) {
         fail(problemOf(error));

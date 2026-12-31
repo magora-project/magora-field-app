@@ -1224,6 +1224,23 @@ describe('discarded from the Journal', () => {
     stop();
   });
 
+  test.each(['resolved', 'rejected'])('a retry whose insert is %s before the news of the delete comes: the row it can have made is deleted, once', async (how) => {
+    const { all, stop } = told();
+    // The server has deleted the row, and its answer to the Journal is still on the way.
+    const insert = await retryHeldAt('createListen');
+    await act(async () => (how === 'resolved' ? insert.resolve(undefined) : insert.reject(new ListenError('no-answer', 'slow'))));
+    await flush();
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    await news('deleted');
+    await flush();
+    expect(mockDiscardPrivate.mock.calls).toEqual([['me', 'listen-1']]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    expect(mockDeleted).toEqual([FILE]);
+    expect(all).toEqual([['listen-1', 'deleted']]);
+    stop();
+  });
+
   test('a row that is posted before the late insert is cleaned up stays, and nothing false is said', async () => {
     const { all, stop } = told();
     const insert = await retryHeldAt('createListen');
