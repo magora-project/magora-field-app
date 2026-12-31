@@ -1,5 +1,5 @@
 // The Journal tab in the real web build, against the local stack, as a new person: signing in
-// from it, each kind of Listen, and posting one.
+// from it, each kind of Listen, posting one, and discarding one.
 import { randomUUID } from 'crypto';
 
 import { expect, type Page, test } from '@playwright/test';
@@ -156,4 +156,43 @@ test('a post whose answer is lost is found by reading the list again', async ({ 
   await page.unroute(listens);
   await button(page, 'Try again').click();
   await expect(page.getByText('Posted: anyone can see it.')).toBeVisible();
+});
+
+test('discard from the Journal', async ({ page }) => {
+  const deletes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE') deletes.push(request.url());
+  });
+  await signInFromJournal(page);
+  await expect(page.getByText('You have no Listens yet.')).toBeVisible();
+  const owl = await addListen(10, { species: [OWL] });
+  const wren = await addListen(20);
+  await tab(page, 'Today').click();
+  await tab(page, 'Journal').click();
+  await expect(page.getByText('You have 2 Listens.')).toBeVisible();
+
+  const ask = button(page, /^Discard Elf Owl, \d+ min ago$/);
+  await ask.click();
+  const sheet = page.getByRole('dialog', { name: 'Discard this Listen?' });
+  await expect(sheet.getByRole('heading')).toBeFocused();
+  await expect(sheet.getByText(/It cannot be undone\./)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(ask).toBeFocused();
+  expect(deletes).toEqual([]);
+
+  await ask.click();
+  await page.waitForTimeout(600);
+  await sheet.getByRole('button', { name: 'Discard', exact: true }).dblclick();
+  await expect(page.getByRole('heading', { name: 'Discarded' })).toBeFocused();
+  expect(deletes).toHaveLength(1);
+  await page.waitForTimeout(600);
+  await button(page, 'Done').click();
+  await expect(page.getByText('You have 1 Listen.')).toBeVisible();
+  await expect(page.getByText('Elf Owl')).toHaveCount(0);
+  await expect(inFront(page, 'Cactus Wren')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Journal' })).toBeFocused();
+  const { data, error } = await serviceClient().from('mobile_detections').select('id').in('id', [owl, wren]);
+  expect(error).toBeNull();
+  expect(data).toEqual([{ id: wren }]);
 });

@@ -9,12 +9,18 @@ export const voicesIn = ({ status, species }: OwnListen) => (status === 'complet
 /** Not a recording of an outing: that is public as part of it, so it would be public twice. */
 export const canPost = (listen: OwnListen) => !listen.published && listen.session_id === null && voicesIn(listen).length > 0;
 
+/** Whatever its status. Not a posted one, nor a recording of an outing. The server checks both again. */
+export const canDiscard = (listen: OwnListen) => !listen.published && listen.session_id === null;
+
 export function titleOf(listen: OwnListen): string {
   if (listen.status === 'failed') return 'We could not hear this one';
   if (listen.status !== 'complete') return 'No voices yet';
   const voices = voicesIn(listen);
   return voices.length ? listenTitle({ voices }) : 'No voices we could name';
 }
+
+export const madeLine = ({ detected_at }: OwnListen) =>
+  `Made on ${new Date(detected_at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })}.`;
 
 function postedLine(listen: OwnListen): string {
   if (listen.range_status === 'quarantined') return 'Posted, but kept off the map: its clearest sound is unusual for this area.';

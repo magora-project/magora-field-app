@@ -1,9 +1,9 @@
-// A person's own Listens, and posting one of them. Nothing here logs: they are private.
+// A person's own Listens, and posting or discarding one of them. Nothing here logs: they are private.
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { type MyListen, myListens } from '../data/journal';
+import { discardPrivate, type MyListen, myListen, myListens } from '../data/journal';
 import { fetchInsight, ListenError, publishListen } from '../data/listen';
 import { problemOf, type ReadProblem } from '../data/read';
 import { accountNow, requireSession, useSession } from '../lib/auth';
@@ -19,11 +19,52 @@ export type JournalProblem = 'session-unread' | ReadProblem;
  */
 export type OwnListen = MyListen & { tried?: 'no-answer' | 'still-private' };
 
-/** Why a post did not go through, apart from `tried`. Nothing was changed. */
-export type PostProblem = 'signed-out' | 'wrong-account' | 'session-unread';
+/** Why nothing was sent, so nothing was changed. */
+export type AccountProblem = 'signed-out' | 'wrong-account' | 'session-unread';
 
-/** What is asked about one Listen, and then its answer. `gone`: it is no longer in the account. */
-export type Asked = { listen: OwnListen; step: 'ask' | 'posted' | 'gone'; problem: PostProblem | null };
+/**
+ * What is known after a discard that failed.
+ * - `not-discarded`: it is still there.
+ * - `still-there`: it was when Magora looked, but the delete got no answer, so it can still work.
+ * - `unknown`: nothing.
+ */
+export type DiscardProblem = 'not-discarded' | 'still-there' | 'unknown';
+
+/** Whether to post one Listen, and then what came of it. `gone`: it is no longer in the account. */
+export type AskedPost = { kind: 'post'; listen: OwnListen; step: 'ask' | 'posted' | 'gone'; problem: AccountProblem | null };
+/** Whether to discard one, and then what came of it. After `failed` it can be tried again. */
+export type AskedDiscard = {
+  kind: 'discard';
+  listen: OwnListen;
+  step: 'ask' | 'discarded' | 'posted' | 'failed';
+  problem: AccountProblem | DiscardProblem | null;
+};
+export type Asked = AskedPost | AskedDiscard;
+
+/** The one being posted or discarded. */
+export type Acting = { id: string; kind: Asked['kind'] };
+
+/** Not answered yet, so the person can still tap, or is waiting. */
+const isOpen = ({ step }: Asked) => step === 'ask' || step === 'failed';
+/** Known to be deleted. Only a read made after that can show otherwise. */
+const isGone = ({ step }: Asked) => step === 'gone' || step === 'discarded';
+
+/** Why nothing may be sent for `viewer`, or null if they are still signed in. */
+async function accountProblem(viewer: string): Promise<AccountProblem | null> {
+  const account = await accountNow().catch(() => undefined);
+  if (account === undefined) return 'session-unread';
+  if (account === viewer) return null;
+  return account ? 'wrong-account' : 'signed-out';
+}
+
+/** What the server has of a Listen of `viewer`: null if it is gone, undefined if that cannot be told. */
+async function lookUp(viewer: string, id: string): Promise<MyListen | null | undefined> {
+  // Before too: another account can have been there for the delete, and gone again after this.
+  if (await accountProblem(viewer)) return undefined;
+  const row = await myListen(viewer, id).catch(() => undefined);
+  // To anyone else the server also answers with no row.
+  return row === null && (await accountProblem(viewer)) ? undefined : row;
+}
 
 const MINUTE_MS = 60_000;
 
@@ -76,8 +117,17 @@ export function useJournal() {
   const lost = useRef(new Set<string>());
   /** Those known to be posted. A lost answer cannot make that unsure again. */
   const known = useRef(new Set<string>());
-  /** The one being posted. State updates too late to stop a second tap. */
-  const inFlight = useRef<string | null>(null);
+  /** The one being posted or discarded. State updates too late to stop a second tap. */
+  const inFlight = useRef<Acting | null>(null);
+  /** Remembers one that the server has as posted, and tells the Listen tab. */
+  const foundPosted = useCallback((id: string) => {
+    const posting = inFlight.current?.kind === 'post' && inFlight.current.id === id;
+    // A post from here did work, before its answer or without one, so do what follows a post.
+    if ((lost.current.has(id) || posting) && !known.current.has(id)) void fetchInsight(id);
+    lost.current.delete(id);
+    known.current.add(id);
+    tellPostNews('journal', id, 'posted');
+  }, []);
   const reading = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!turn) return;
@@ -105,11 +155,7 @@ export function useJournal() {
             known.current.delete(id);
             return lost.current.has(id) ? { ...row, tried: 'still-private' } : row;
           }
-          // A post from here did work, before its answer or without one, so do what follows a post.
-          if ((lost.current.has(id) || inFlight.current === id) && !known.current.has(id)) void fetchInsight(id);
-          lost.current.delete(id);
-          known.current.add(id);
-          tellPostNews('journal', id, 'posted');
+          foundPosted(id);
           return row;
         });
         setNow(Date.now());
@@ -118,7 +164,11 @@ export function useJournal() {
         // One that is not in it may only be older than those that are.
         setAsked((last) => {
           const listen = last && listens.find(({ id }) => id === last.listen.id);
-          return listen ? { ...last, listen, step: listen.published ? 'posted' : last.step } : last;
+          if (!listen) return last;
+          if (listen.published) return { ...last, listen, step: 'posted' };
+          // Made again by a send from the Listen tab, which then deletes it, if it can.
+          if (last.step === 'discarded') return { ...last, listen, step: 'failed', problem: 'still-there' };
+          return { ...last, listen };
         });
       } catch (error) {
         fail(problemOf(error));
@@ -126,7 +176,7 @@ export function useJournal() {
     };
     void load();
     return () => cancel.abort();
-  }, [turn, viewer]);
+  }, [turn, viewer, foundPosted]);
 
   /** Drops a read begun before a change, whose cleanup would abort it a moment too late, and reads again. */
   const readAgain = useCallback(() => {
@@ -134,9 +184,19 @@ export function useJournal() {
     // Not before it was first opened.
     setTurn((last) => last && last + 1);
   }, []);
-  /** Shows what came of a post, made here or in the Listen tab. */
+  /** Shows what came of a post or a discard, made here or in the Listen tab. */
   const learn = useCallback(
     (id: string, news: PostNews) => {
+      if (news === 'deleted') {
+        lost.current.delete(id);
+        known.current.delete(id);
+        setAnswer((last) => last && { ...last, listens: last.listens.filter((row) => row.id !== id) });
+        setAsked((last) => {
+          if (last?.listen.id !== id) return last;
+          return last.kind === 'post' ? { ...last, step: 'gone' } : { ...last, step: 'discarded' };
+        });
+        return readAgain();
+      }
       const posted = news === 'posted' || known.current.has(id);
       if (posted) {
         lost.current.delete(id);
@@ -145,41 +205,44 @@ export function useJournal() {
       const update = (row: OwnListen): OwnListen =>
         row.id !== id ? row : posted ? { ...row, published: true, tried: undefined } : { ...row, tried: 'no-answer' };
       setAnswer((last) => last && { ...last, listens: last.listens.map(update) });
-      setAsked((last) =>
-        last?.listen.id === id ? { ...last, listen: update(last.listen), step: posted ? 'posted' : last.step } : last,
-      );
+      setAsked((last) => {
+        if (last?.listen.id !== id || isGone(last)) return last;
+        const listen = update(last.listen);
+        return posted ? { ...last, listen, step: 'posted' } : { ...last, listen };
+      });
       readAgain();
     },
     [readAgain],
   );
   useEffect(() => onPostNews('listen', learn), [learn]);
 
-  /** The one being posted. It goes on when its question is closed by leaving the tab. */
-  const [posting, setPosting] = useState<string | null>(null);
+  /** Goes on when its question is closed by leaving the tab. */
+  const [acting, setActing] = useState<Acting | null>(null);
+  const begin = (next: Acting | null) => {
+    inFlight.current = next;
+    setActing(next);
+  };
 
   const post = async () => {
-    if (!viewer || asked?.step !== 'ask' || inFlight.current) return;
+    if (!viewer || asked?.kind !== 'post' || !isOpen(asked) || inFlight.current) return;
     const { id } = asked.listen;
-    const tell = (change: Partial<Asked>) => setAsked((last) => (last?.listen.id === id ? { ...last, ...change } : last));
-    inFlight.current = id;
-    setPosting(id);
-    tell({ problem: null });
+    const tell = (problem: AccountProblem | null) =>
+      setAsked((last) => (last?.kind === 'post' && last.listen.id === id ? { ...last, problem } : last));
+    begin({ id, kind: 'post' });
+    tell(null);
     try {
-      const account = await accountNow().catch(() => undefined);
-      if (account === undefined) return tell({ problem: 'session-unread' });
-      if (account !== viewer) return tell({ problem: account ? 'wrong-account' : 'signed-out' });
+      const problem = await accountProblem(viewer);
+      if (problem) return tell(problem);
       try {
         // If another account signs in before this is sent, the server finds no such Listen of theirs.
         await publishListen(id);
       } catch (error) {
         const code = error instanceof ListenError ? error.code : null;
-        if (code === 'signed-out') return tell({ problem: code });
+        if (code === 'signed-out') return tell(code);
         if (code === 'not-found') {
           const still = await accountNow().catch(() => undefined);
-          if (still !== viewer) return tell({ problem: still === undefined ? 'session-unread' : 'wrong-account' });
-          tell({ step: 'gone' });
-          setAnswer((last) => last && { ...last, listens: last.listens.filter((row) => row.id !== id) });
-          return readAgain();
+          if (still !== viewer) return tell(still === undefined ? 'session-unread' : 'wrong-account');
+          return learn(id, 'deleted');
         }
         if (!known.current.has(id)) tellPostNews('journal', id, 'maybe-posted');
         return learn(id, 'maybe-posted');
@@ -190,8 +253,40 @@ export function useJournal() {
       tellPostNews('journal', id, 'posted');
       learn(id, 'posted');
     } finally {
-      inFlight.current = null;
-      setPosting(null);
+      begin(null);
+    }
+  };
+
+  const discard = async () => {
+    if (!viewer || asked?.kind !== 'discard' || !isOpen(asked) || inFlight.current) return;
+    const { id } = asked.listen;
+    // Not over an answer that came another way meanwhile.
+    const tell = (change: Partial<Pick<AskedDiscard, 'step' | 'problem'>>) =>
+      setAsked((last) => (last?.kind === 'discard' && last.listen.id === id && isOpen(last) ? { ...last, ...change } : last));
+    begin({ id, kind: 'discard' });
+    tell({ problem: null });
+    try {
+      const problem = await accountProblem(viewer);
+      if (problem) return tell({ problem });
+      try {
+        await discardPrivate(viewer, id);
+      } catch (error) {
+        const code = error instanceof ListenError ? error.code : null;
+        // Before it was sent.
+        if (code === 'signed-out') return tell({ problem: code });
+        const row = await lookUp(viewer, id);
+        if (row === undefined) return tell({ step: 'failed', problem: 'unknown' });
+        if (row?.published) {
+          foundPosted(id);
+          return learn(id, 'posted');
+        }
+        if (row) return tell({ step: 'failed', problem: code === 'not-found' ? 'not-discarded' : 'still-there' });
+      }
+      // Also when another account is there by now: the row is gone, and they are told nothing.
+      tellPostNews('journal', id, 'deleted');
+      learn(id, 'deleted');
+    } finally {
+      begin(null);
     }
   };
 
@@ -213,15 +308,19 @@ export function useJournal() {
     now,
     reload,
     asked,
-    posting,
-    /** Not while another is being posted: that one goes first. */
-    ask: (listen: OwnListen) => {
-      if (!inFlight.current) setAsked({ listen, step: 'ask', problem: null });
+    acting,
+    /** Not while another is being posted or discarded: that one goes first. */
+    askToPost: (listen: OwnListen) => {
+      if (!inFlight.current) setAsked({ kind: 'post', listen, step: 'ask', problem: null });
+    },
+    askToDiscard: (listen: OwnListen) => {
+      if (!inFlight.current) setAsked({ kind: 'discard', listen, step: 'ask', problem: null });
     },
     post,
-    /** Not while it is being posted: its answer would be missed. */
+    discard,
+    /** Not while it is under way: its answer would be missed. */
     close: () => {
-      if (asked?.step !== 'ask' || inFlight.current !== asked.listen.id) setAsked(null);
+      if (!asked || !isOpen(asked) || inFlight.current?.id !== asked.listen.id) setAsked(null);
     },
     signIn: () => {
       setAsked(null);

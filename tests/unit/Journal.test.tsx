@@ -1,8 +1,8 @@
-// The Journal tab with its read and its post replaced. The real ones run in
+// The Journal tab with its reads, its post and its delete replaced. The real ones run in
 // tests/contract/journal.contract.test.ts, and the web build in tests/smoke/journal.smoke.spec.ts.
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
-import { AccessibilityInfo, AppState, Platform } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, StyleSheet } from 'react-native';
 
 import RootLayout from '../../app/_layout';
 import TabsLayout from '../../app/(tabs)/_layout';
@@ -17,10 +17,12 @@ import { onPostNews, tellPostNews } from '../../src/listen/postNews';
 const ANA = 'ana';
 const BEN = 'ben';
 
-const mockData = { myListens: jest.fn(), publishListen: jest.fn(), fetchInsight: jest.fn() };
+const mockData = { myListens: jest.fn(), myListen: jest.fn(), discardPrivate: jest.fn(), publishListen: jest.fn(), fetchInsight: jest.fn() };
 jest.mock('../../src/data/journal', () => ({
   ...jest.requireActual('../../src/data/journal'),
   myListens: (...args: unknown[]) => mockData.myListens(...args),
+  myListen: (...args: unknown[]) => mockData.myListen(...args),
+  discardPrivate: (...args: unknown[]) => mockData.discardPrivate(...args),
 }));
 jest.mock('../../src/data/listen', () => ({
   ...jest.requireActual('../../src/data/listen'),
@@ -115,6 +117,9 @@ function deferred<T>() {
 const POST_ROW = /^Post .+ ago$/;
 const POST = 'Post to the map';
 const ASK = 'Post this Listen?';
+const DISCARD_ROW = /^Discard .+ ago$/;
+const DISCARD = 'Discard';
+const ASK_DISCARD = 'Discard this Listen?';
 const EMPTY = 'You have no Listens yet.';
 const SIGN_IN = 'Sign in to see your own Listens here, posted or private.';
 const PRIVATE = 'Private: in your account, and not on the map.';
@@ -134,6 +139,9 @@ beforeEach(() => {
   mockAuth.listeners.clear();
   mockAuth.getSession.mockReset().mockImplementation(async () => ({ data: { session: mockAuth.session }, error: null }));
   mockData.myListens.mockReset().mockResolvedValue([]);
+  mockData.myListen.mockReset().mockResolvedValue(null);
+  // As on the server: the next read no longer has it.
+  mockData.discardPrivate.mockReset().mockImplementation(async () => void mockData.myListens.mockResolvedValue([]));
   mockData.publishListen.mockReset().mockResolvedValue(undefined);
   mockData.fetchInsight.mockReset().mockResolvedValue(null);
   [...logs, announce, focus, appState].forEach((spy) => spy.mockClear());
@@ -145,12 +153,13 @@ afterEach(() => {
 
 describe('what it shows', () => {
   test.each([
-    ['private', {}, PRIVATE, true],
-    ['posted', { published: true }, POSTED, false],
+    ['private', {}, PRIVATE, true, true],
+    ['posted', { published: true }, POSTED, false, false],
     [
       'posted but kept off the map',
       { published: true, range_status: 'quarantined' },
       'Posted, but kept off the map: its clearest sound is unusual for this area.',
+      false,
       false,
     ],
     [
@@ -158,30 +167,35 @@ describe('what it shows', () => {
       { published: true, species: [] },
       'Posted, but the map leaves it out: it has no voice to name.',
       false,
+      false,
     ],
-    ['with no voice to name', { species: heard('Dog') }, 'Private. It has no voice to name, so there is nothing to post.', false],
+    ['with no voice to name', { species: heard('Dog') }, 'Private. It has no voice to name, so there is nothing to post.', false, true],
     [
       'too unsure to name',
       { species: [{ common_name: 'Verdin', scientific_name: '', confidence: 0.29 }] },
       'Private. It has no voice to name, so there is nothing to post.',
       false,
+      true,
     ],
     [
       'pending',
       { status: 'pending', species: null },
       'Magora is still working out who was there. Come back in a few minutes.',
       false,
+      true,
     ],
     [
       'processing',
       { status: 'processing', species: null },
       'Magora is still working out who was there. Come back in a few minutes.',
       false,
+      true,
     ],
     [
       'posted before it was worked out',
       { status: 'pending', species: null, published: true },
       'Magora is still working out who was there. It is posted, and becomes public when that is done.',
+      false,
       false,
     ],
     [
@@ -189,11 +203,13 @@ describe('what it shows', () => {
       { status: 'failed', species: null },
       'Something went wrong while working out who was there, so there is nothing to post.',
       false,
+      true,
     ],
     [
       'from a portal outing',
       { session_id: 'outing' },
       'From an outing on the Magora portal. It is public if that outing is posted, which is done there.',
+      false,
       false,
     ],
     [
@@ -201,18 +217,21 @@ describe('what it shows', () => {
       { session_id: 'outing', status: 'pending', species: null },
       'From an outing on the Magora portal. Magora is still working out who was there. Come back in a few minutes.',
       false,
+      false,
     ],
     [
       'from a portal outing, and posted by itself',
       { session_id: 'outing', published: true },
       'From an outing on the Magora portal. Posted: anyone can see it.',
       false,
+      false,
     ],
-  ] as [string, Partial<MyListen>, string, boolean][])('%s', async (_kind, over, line, canPost) => {
+  ] as [string, Partial<MyListen>, string, boolean, boolean][])('%s', async (_kind, over, line, canPost, canDiscard) => {
     mockData.myListens.mockResolvedValue([listen(over)]);
     await open();
     expect(screen.getByText(line)).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: /^Post/ })).toHaveLength(canPost ? 1 : 0);
+    expect(screen.queryAllByRole('button', { name: /^Discard/ })).toHaveLength(canDiscard ? 1 : 0);
     expect(screen.queryByText(/draft/i)).toBeNull();
   });
 
@@ -253,6 +272,8 @@ describe('what it shows', () => {
     expect(screen.getAllByText('2h ago')).toHaveLength(3);
     expect(screen.getByText('3d ago')).toBeTruthy();
     expect(button('Post Verdin and 2 others, 2h ago')).toBeTruthy();
+    expect(button('Discard Verdin and 2 others, 2h ago')).toBeTruthy();
+    expect(button('Discard We could not hear this one, 3d ago')).toBeTruthy();
     expect(screen.getByText('You have 4 Listens.')).toBeTruthy();
   });
 
@@ -834,6 +855,550 @@ describe('posting', () => {
   });
 });
 
+describe('discarding', () => {
+  const mine = () => listen({ species: heard('Verdin', 'Elf Owl') });
+  const NAME = 'Verdin and 1 other';
+  const GONE = 'This Listen is deleted from your account.';
+  const IS_POSTED = 'This Listen is posted, so it was not discarded.';
+  const UNKNOWN =
+    'We could not confirm that it was discarded. Check your connection and that you are signed in, then try again.';
+  const STILL_THERE =
+    'We could not confirm that it was discarded. When Magora last checked, it was still in your account. Try again.';
+  const NOT_DISCARDED = 'It was not discarded. Try again.';
+  const offline = () => new TypeError('Network request failed');
+  const refused = () => Object.assign(new Error('refused'), { code: '42501' });
+  const front = async () => {
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await settle();
+  };
+  /** Opens the tab with one private Listen, then what is asked before it is discarded. */
+  async function ask(row = mine()) {
+    mockData.myListens.mockResolvedValue([row]);
+    const app = await open();
+    await press(DISCARD_ROW);
+    return Object.assign(app, { row });
+  }
+  /** Everything told to the Listen tab. */
+  const heardNews = () => {
+    const news: unknown[] = [];
+    return { news, stop: onPostNews('journal', (...one) => news.push(one)) };
+  };
+
+  test('nothing is deleted before the second, explicit tap, after what it means', async () => {
+    const { news, stop } = heardNews();
+    const { row } = await ask();
+    expect(title(ASK_DISCARD)).toBeTruthy();
+    const sheet = within(screen.getByTestId('sheet text'));
+    expect(sheet.getByText(NAME)).toBeTruthy();
+    expect(sheet.getByText(/^Made on .*2026.*10:00/)).toBeTruthy();
+    expect(sheet.queryByText(/^Heard:/)).toBeNull();
+    expect(
+      sheet.getByText(
+        'This deletes the Listen from your account. It cannot be undone. The app cannot delete its recording, which may still be on the server.',
+      ),
+    ).toBeTruthy();
+    expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    // Keeping it is the main button, not discarding it.
+    const fill = (name: string) => StyleSheet.flatten(button(name).props.style).backgroundColor;
+    expect(fill('Keep it')).toBeTruthy();
+    expect(fill(DISCARD)).toBeUndefined();
+    mockData.myListens.mockResolvedValue([]);
+    await press(DISCARD);
+    expect(mockData.discardPrivate.mock.calls).toEqual([[ANA, row.id]]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(GONE)).toBeTruthy();
+    expect(announce).toHaveBeenLastCalledWith(expect.stringContaining(GONE));
+    expect(news).toEqual([[row.id, 'deleted']]);
+    // It answered, so there is nothing to look up.
+    expect(mockData.myListen).not.toHaveBeenCalled();
+    expect(mockData.publishListen).not.toHaveBeenCalled();
+    await press('Done');
+    expect(screen.queryByText('Discarded')).toBeNull();
+    expect(screen.queryByText(NAME)).toBeNull();
+    expect(screen.getByText(EMPTY)).toBeTruthy();
+    stop();
+  });
+
+  test('it can be kept', async () => {
+    await ask();
+    await press('Keep it');
+    expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+    expect(screen.getByText(PRIVATE)).toBeTruthy();
+    expect(mockData.discardPrivate).not.toHaveBeenCalled();
+  });
+
+  test('a second tap meant for the button before does not delete', async () => {
+    mockData.myListens.mockResolvedValue([mine()]);
+    await open();
+    await fireEvent.press(button(DISCARD_ROW));
+    await fireEvent.press(button(DISCARD));
+    await settle();
+    expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    await press(DISCARD);
+    expect(mockData.discardPrivate).toHaveBeenCalledTimes(1);
+  });
+
+  test('two taps delete once, and it cannot be left meanwhile', async () => {
+    const slow = deferred<void>();
+    mockData.discardPrivate.mockReturnValue(slow.promise);
+    await ask();
+    await settle(600);
+    const discard = button(DISCARD);
+    await act(async () => {
+      discard.props.onClick({ stopPropagation: () => {}, persist: () => {} });
+      discard.props.onClick({ stopPropagation: () => {}, persist: () => {} });
+    });
+    await settle();
+    await press('Discarding…');
+    await press('Keep it');
+    expect(title(ASK_DISCARD)).toBeTruthy();
+    expect(mockData.discardPrivate).toHaveBeenCalledTimes(1);
+    mockData.myListens.mockResolvedValue([]);
+    await act(async () => slow.resolve());
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  describe('what came of it', () => {
+    test.each([
+      ['signed out', () => ({ data: { session: null }, error: null }), /^You are signed out\./, true],
+      ['another account', () => ({ data: { session: { user: { id: BEN } } }, error: null }), /belongs to another account/, true],
+      ['a session that cannot be read', () => unreadable, /^We could not check your sign-in\./, false],
+    ])('before it is sent, %s: nothing is sent', async (_who, session, message, canSignIn) => {
+      await ask();
+      mockAuth.getSession.mockImplementation(async () => session());
+      await press(DISCARD);
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(announce).toHaveBeenLastCalledWith(expect.stringMatching(message));
+      expect(mockData.discardPrivate).not.toHaveBeenCalled();
+      expect(mockData.myListen).not.toHaveBeenCalled();
+      expect(screen.queryAllByRole('button', { name: 'Sign in' })).toHaveLength(canSignIn ? 1 : 0);
+      await press('Keep it');
+      expect(screen.getByText(NAME)).toBeTruthy();
+    });
+
+    test('a session that ended just before it was sent offers sign-in, which deletes nothing', async () => {
+      mockData.discardPrivate.mockRejectedValue(new ListenError('signed-out', 'signed out'));
+      const app = await ask();
+      await press(DISCARD);
+      expect(screen.getByRole('alert')).toHaveTextContent(/^You are signed out\./);
+      expect(mockData.myListen).not.toHaveBeenCalled();
+      await press('Sign in');
+      expect(app.getPathname()).toBe('/sign-in');
+      expect(app.getSearchParams()).toEqual({ next: '/journal' });
+      expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+      expect(mockData.discardPrivate).toHaveBeenCalledTimes(1);
+    });
+
+    const failures: [string, () => Error][] = [
+      ['not-found', () => new ListenError('not-found', 'none')],
+      ['no-answer', () => new ListenError('no-answer', 'slow')],
+      ['a network error', offline],
+      ['a refusal', refused],
+    ];
+
+    test.each(failures)('%s, and it is no longer there: discarded', async (_name, error) => {
+      const { news, stop } = heardNews();
+      mockData.discardPrivate.mockRejectedValue(error());
+      const { row } = await ask();
+      mockData.myListens.mockReturnValue(new Promise(() => {}));
+      await press(DISCARD);
+      expect(mockData.myListen).toHaveBeenCalledWith(ANA, row.id);
+      expect(title('Discarded')).toBeTruthy();
+      expect(news).toEqual([[row.id, 'deleted']]);
+      await press('Done');
+      expect(screen.queryByText(NAME)).toBeNull();
+      stop();
+    });
+
+    test.each(failures)('%s, and it is posted: it says so, and the row does too', async (_name, error) => {
+      const { news, stop } = heardNews();
+      mockData.discardPrivate.mockRejectedValue(error());
+      const { row } = await ask();
+      mockData.myListen.mockResolvedValue({ ...row, published: true });
+      // Even when the list cannot be read again.
+      mockData.myListens.mockRejectedValue(new ReadError('unreachable'));
+      await press(DISCARD);
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(screen.queryByRole('button', { name: DISCARD })).toBeNull();
+      expect(announce).toHaveBeenCalledWith(expect.stringContaining(IS_POSTED));
+      expect(news).toEqual([[row.id, 'posted']]);
+      await press('Done');
+      expect(screen.getByText(POSTED)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: DISCARD_ROW })).toBeNull();
+      stop();
+    });
+
+    test.each(failures)('%s, and it is still private: it was not, or may yet be, discarded', async (name, error) => {
+      const { news, stop } = heardNews();
+      mockData.discardPrivate.mockRejectedValueOnce(error());
+      const { row } = await ask();
+      mockData.myListen.mockResolvedValue(row);
+      await press(DISCARD);
+      const message = name === 'not-found' ? NOT_DISCARDED : STILL_THERE;
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(announce).toHaveBeenLastCalledWith(message);
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(news).toEqual([]);
+      // Trying again works from here.
+      await press(DISCARD);
+      expect(mockData.discardPrivate).toHaveBeenCalledTimes(2);
+      expect(title('Discarded')).toBeTruthy();
+      stop();
+    });
+
+    test.each(failures)('%s, and nothing can be learnt: it says that, and the row stays', async (_name, error) => {
+      const { news, stop } = heardNews();
+      mockData.discardPrivate.mockRejectedValue(error());
+      await ask();
+      mockData.myListen.mockRejectedValue(new ReadError('unreachable'));
+      await press(DISCARD);
+      expect(screen.getByRole('alert')).toHaveTextContent(UNKNOWN);
+      expect(announce).toHaveBeenLastCalledWith(UNKNOWN);
+      expect(screen.queryByText('Discarded')).toBeNull();
+      await press('Close');
+      expect(screen.getByText(NAME)).toBeTruthy();
+      expect(button(DISCARD_ROW)).toBeTruthy();
+      expect(news).toEqual([]);
+      stop();
+    });
+
+    test('a retry that cannot check the sign-in does not forget that the first may have worked', async () => {
+      mockData.discardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      await ask();
+      mockData.myListen.mockRejectedValue(new ReadError('unreachable'));
+      await press(DISCARD);
+      mockAuth.getSession.mockResolvedValue(unreadable);
+      await press(DISCARD);
+      expect(screen.getByRole('alert')).toHaveTextContent(/^We could not check your sign-in\./);
+      expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
+      expect(button('Close')).toBeTruthy();
+    });
+
+    test('found posted after a post from here that got no answer: its note is asked for', async () => {
+      mockData.publishListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      const row = mine();
+      mockData.myListens.mockResolvedValueOnce([row]).mockRejectedValue(new ReadError('unreachable'));
+      await open();
+      await press(POST_ROW);
+      await press(POST);
+      await press('Close');
+      mockData.discardPrivate.mockRejectedValue(new ListenError('not-found', 'none'));
+      mockData.myListen.mockResolvedValue({ ...row, published: true });
+      await press(DISCARD_ROW);
+      await press(DISCARD);
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(mockData.fetchInsight.mock.calls).toEqual([[row.id]]);
+    });
+  });
+
+  test('a read begun before the delete does not bring the row back', async () => {
+    const { row } = await ask();
+    const early = deferred<MyListen[]>();
+    const slow = deferred<void>();
+    mockData.discardPrivate.mockReturnValue(slow.promise);
+    mockData.myListens.mockReturnValueOnce(early.promise).mockReturnValue(new Promise(() => {}));
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await press(DISCARD);
+    await act(async () => {
+      slow.resolve();
+      // Later than the delete's own answer, but before React has rendered it.
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      early.resolve([row]);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    await press('Done');
+    expect(screen.queryByText(NAME)).toBeNull();
+  });
+
+  test('a read begun after it is trusted, also when the row is there again', async () => {
+    const { row } = await ask();
+    mockData.myListens.mockResolvedValue([]);
+    await press(DISCARD);
+    await press('Done');
+    mockData.myListens.mockResolvedValue([row]);
+    await leaveAndComeBack();
+    expect(screen.getByText(NAME)).toBeTruthy();
+  });
+
+  test('made again by a send from the Listen tab: the open answer does not go on saying that it is deleted', async () => {
+    const { row } = await ask();
+    // The read that follows the delete has it.
+    mockData.discardPrivate.mockResolvedValue(undefined);
+    await press(DISCARD);
+    expect(screen.queryByText('Discarded')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(STILL_THERE);
+    // The Listen tab then deletes it.
+    mockData.myListens.mockResolvedValue([]);
+    await act(async () => tellPostNews('listen', row.id, 'deleted'));
+    await settle();
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('a post and a discard never run together', async () => {
+    const owl = listen({ species: heard('Elf Owl') });
+    const wren = listen();
+    mockData.myListens.mockResolvedValue([wren, owl]);
+    await open();
+    const slow = deferred<void>();
+    mockData.discardPrivate.mockReturnValue(slow.promise);
+    await press(/^Discard Cactus Wren/);
+    await press(DISCARD);
+    await leaveAndComeBack();
+    // Its row says so, and offers nothing.
+    expect(screen.getByText('Discarding…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Cactus Wren/ })).toBeNull();
+    for (const name of [/^Post Elf Owl/, /^Discard Elf Owl/]) {
+      expect(button(name)).toBeDisabled();
+      await press(name);
+      expect(screen.queryByText(ASK)).toBeNull();
+      expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+    }
+    mockData.myListens.mockResolvedValue([owl]);
+    await act(async () => slow.resolve());
+    await settle();
+
+    const post = deferred<void>();
+    mockData.publishListen.mockReturnValue(post.promise);
+    mockData.myListens.mockResolvedValue([wren, owl]);
+    await leaveAndComeBack();
+    await press(/^Post Elf Owl/);
+    await press(POST);
+    await leaveAndComeBack();
+    expect(screen.getByText('Posting…')).toBeTruthy();
+    await press(/^Discard Cactus Wren/);
+    expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+    expect(mockData.discardPrivate).toHaveBeenCalledTimes(1);
+    await act(async () => post.resolve());
+    await settle();
+    await press(/^Discard Cactus Wren/);
+    expect(title(ASK_DISCARD)).toBeTruthy();
+  });
+
+  test('leaving the tab during a discard, which then fails: the row is there, and can be discarded', async () => {
+    const slow = deferred<void>();
+    mockData.discardPrivate.mockReturnValueOnce(slow.promise);
+    const { row } = await ask();
+    mockData.myListen.mockResolvedValue(row);
+    await press(DISCARD);
+    await leaveAndComeBack();
+    expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+    expect(screen.getByText('Discarding…')).toBeTruthy();
+    await act(async () => slow.reject(new ListenError('no-answer', 'slow')));
+    await settle();
+    expect(screen.queryByText('Discarding…')).toBeNull();
+    expect(screen.queryByText('Discarded')).toBeNull();
+    expect(screen.getByText(PRIVATE)).toBeTruthy();
+    await press(DISCARD_ROW);
+    await press(DISCARD);
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('leaving the tab during a discard, which then works: the row goes', async () => {
+    const slow = deferred<void>();
+    mockData.discardPrivate.mockReturnValueOnce(slow.promise);
+    await ask();
+    await press(DISCARD);
+    await leaveAndComeBack();
+    mockData.myListens.mockReturnValue(new Promise(() => {}));
+    await act(async () => slow.resolve());
+    await settle();
+    expect(screen.queryByText(NAME)).toBeNull();
+    expect(screen.queryByText('Discarded')).toBeNull();
+  });
+
+  describe('an account that changes is never told "Discarded"', () => {
+    test('before the delete is sent', async () => {
+      await ask();
+      await signedInAs(BEN);
+      expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+      await signedInAs(ANA);
+      await settle();
+      expect(screen.queryByText(ASK_DISCARD)).toBeNull();
+      expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    });
+
+    test('while the sign-in is checked, before the app is told', async () => {
+      await ask();
+      mockAuth.session = { user: { id: BEN } };
+      await press(DISCARD);
+      expect(mockData.discardPrivate).not.toHaveBeenCalled();
+      expect(screen.queryByText('Discarded')).toBeNull();
+    });
+
+    test('during it, and it fails: the row is there when the first account returns', async () => {
+      const { news, stop } = heardNews();
+      const slow = deferred<void>();
+      mockData.discardPrivate.mockReturnValue(slow.promise);
+      const { row } = await ask();
+      await press(DISCARD);
+      mockData.myListens.mockResolvedValue([listen({ species: heard('Gambel\'s Quail') })]);
+      await signedInAs(BEN);
+      await settle();
+      // To the other account, the server says that there is no such row.
+      await act(async () => slow.reject(new ListenError('not-found', 'none')));
+      await settle();
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(screen.getByText("Gambel's Quail")).toBeTruthy();
+      expect(news).toEqual([]);
+      mockData.myListens.mockResolvedValue([row]);
+      await signedInAs(ANA);
+      await settle();
+      expect(screen.getByText(NAME)).toBeTruthy();
+      expect(button(DISCARD_ROW)).toBeTruthy();
+      stop();
+    });
+
+    test('during it, and it works: the other account is told nothing, and the row stays gone', async () => {
+      const slow = deferred<void>();
+      mockData.discardPrivate.mockReturnValue(slow.promise);
+      const { row } = await ask();
+      await press(DISCARD);
+      mockData.myListens.mockResolvedValue([listen({ species: heard('Elf Owl') })]);
+      await signedInAs(BEN);
+      await settle();
+      const early = deferred<MyListen[]>();
+      mockData.myListens.mockReturnValueOnce(early.promise).mockResolvedValue([]);
+      announce.mockClear();
+      // The first returns, and reads its list just before the delete ends.
+      await signedInAs(ANA);
+      await settle();
+      await act(async () => slow.resolve());
+      await act(async () => early.resolve([row]));
+      await settle();
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(screen.queryByText(NAME)).toBeNull();
+      expect(announce).not.toHaveBeenCalledWith(expect.stringMatching(/deleted|Discarded/));
+    });
+
+    test.each([
+      ['another account', { data: { session: { user: { id: BEN } } }, error: null }],
+      ['no one', { data: { session: null }, error: null }],
+      ['a session that cannot be read', unreadable],
+    ])('during myListen: %s', async (_who, session) => {
+      const { news, stop } = heardNews();
+      mockData.discardPrivate.mockRejectedValue(new ListenError('not-found', 'none'));
+      await ask();
+      mockData.myListen.mockImplementation(async () => {
+        mockAuth.getSession.mockResolvedValue(session);
+        return null;
+      });
+      await press(DISCARD);
+      expect(mockData.myListen).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent(UNKNOWN);
+      expect(news).toEqual([]);
+      await press('Close');
+      expect(screen.getByText(NAME)).toBeTruthy();
+      stop();
+    });
+
+    test('during the delete, and back during myListen: its empty answer was not for the first', async () => {
+      mockData.discardPrivate.mockImplementation(async () => {
+        mockAuth.session = { user: { id: BEN } };
+        throw new ListenError('not-found', 'none');
+      });
+      await ask();
+      mockData.myListen.mockImplementation(async () => {
+        mockAuth.session = { user: { id: ANA } };
+        return null;
+      });
+      await press(DISCARD);
+      expect(screen.queryByText('Discarded')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent(UNKNOWN);
+    });
+  });
+
+  describe('changed in the Listen tab while it is asked here', () => {
+    test('discarded there: it is discarded', async () => {
+      const { row } = await ask();
+      mockData.myListens.mockReturnValue(new Promise(() => {}));
+      await act(async () => tellPostNews('listen', row.id, 'deleted'));
+      await settle();
+      expect(title('Discarded')).toBeTruthy();
+      await press('Done');
+      expect(screen.queryByText(NAME)).toBeNull();
+      expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    });
+
+    test('discarded there while it is asked whether to post it: it is gone', async () => {
+      const row = mine();
+      mockData.myListens.mockResolvedValue([row]);
+      await open();
+      await press(POST_ROW);
+      await act(async () => tellPostNews('listen', row.id, 'deleted'));
+      await settle();
+      expect(title('This Listen is gone')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: POST })).toBeNull();
+    });
+
+    test('posted there: it is not discarded', async () => {
+      const { row } = await ask();
+      await act(async () => tellPostNews('listen', row.id, 'posted'));
+      await settle();
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: DISCARD })).toBeNull();
+      expect(mockData.discardPrivate).not.toHaveBeenCalled();
+    });
+
+    test('found posted by a read: it is not discarded', async () => {
+      const { row } = await ask();
+      mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
+      await front();
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+    });
+
+    test('found posted by a read while the discard runs: no post from here worked, so no note is asked for', async () => {
+      mockData.discardPrivate.mockReturnValue(new Promise(() => {}));
+      const { row } = await ask();
+      await press(DISCARD);
+      mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
+      await front();
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(mockData.fetchInsight).not.toHaveBeenCalled();
+    });
+
+    test('posted there while the discard runs, which then can learn nothing: it stays posted', async () => {
+      const slow = deferred<void>();
+      mockData.discardPrivate.mockReturnValue(slow.promise);
+      const { row } = await ask();
+      await press(DISCARD);
+      mockData.myListens.mockReturnValue(new Promise(() => {}));
+      await act(async () => tellPostNews('listen', row.id, 'posted'));
+      mockData.myListen.mockRejectedValue(new ReadError('unreachable'));
+      await act(async () => slow.reject(offline()));
+      await settle();
+      expect(screen.getByText(IS_POSTED)).toBeTruthy();
+      expect(screen.queryByText(UNKNOWN)).toBeNull();
+    });
+
+    test('late news of a post does not take back that it is discarded', async () => {
+      const { row } = await ask();
+      mockData.myListens.mockResolvedValue([]);
+      await press(DISCARD);
+      await act(async () => tellPostNews('listen', row.id, 'posted'));
+      await settle();
+      expect(title('Discarded')).toBeTruthy();
+      expect(screen.queryByText(IS_POSTED)).toBeNull();
+    });
+
+    test('discarded there while no question is open: the row goes, and an older read does not bring it back', async () => {
+      const row = mine();
+      mockData.myListens.mockResolvedValue([row]);
+      await open();
+      const early = deferred<MyListen[]>();
+      mockData.myListens.mockReturnValueOnce(early.promise).mockReturnValue(new Promise(() => {}));
+      await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+      await act(async () => {
+        tellPostNews('listen', row.id, 'deleted');
+        early.resolve([row]);
+      });
+      await settle();
+      expect(screen.queryByText(NAME)).toBeNull();
+    });
+  });
+});
+
 describe('with a screen reader', () => {
   /** All the text in what a ref holds. */
   const textIn = (node: unknown): string[] => {
@@ -859,6 +1424,24 @@ describe('with a screen reader', () => {
     await press('Done');
     // The button is gone, so to what it was for.
     expect(targets().at(-1)).toEqual(['focus', ['Cactus Wren', '2h ago', POSTED]]);
+  });
+
+  test('the focus goes to the question about a discard, then to its own button, or to the heading', async () => {
+    const row = listen();
+    mockData.myListens.mockResolvedValue([row]);
+    await open();
+    // First asked about posting it, so that its button is not the one to go back to.
+    await press(POST_ROW);
+    await press('Keep it private');
+    await press(DISCARD_ROW);
+    await press('Keep it');
+    expect(targets().at(-1)).toEqual(['focus', ['Discard']]);
+    await press(DISCARD_ROW);
+    mockData.myListens.mockResolvedValue([]);
+    await press(DISCARD);
+    expect(targets().at(-1)).toEqual(['focus', ['Discarded']]);
+    await press('Done');
+    expect(targets().at(-1)).toEqual(['focus', ['Journal']]);
   });
 
   test('leaving the tab moves no focus', async () => {
@@ -889,7 +1472,7 @@ describe('with a screen reader', () => {
     await open();
     await press(POST_ROW);
     await press(POST);
-    const text = within(screen.getByTestId('post text'));
+    const text = within(screen.getByTestId('sheet text'));
     expect(text.getByRole('alert')).toHaveTextContent(/The post got no answer/);
     expect(text.queryByRole('button')).toBeNull();
   });

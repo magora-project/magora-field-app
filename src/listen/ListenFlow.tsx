@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
-import { ACCOUNT_PROBLEMS, consentLines, POSTED_LINE } from './consent';
+import { ACCOUNT_PROBLEMS, consentLines, DELETED_LINE, POSTED_LINE } from './consent';
 import { MIN_MS } from './recorderMachine';
 import { type ActionProblem, type Step, useListenFlow } from './useListenFlow';
 
@@ -264,7 +264,7 @@ function faceOf(flow: Flow): Face {
         lines: [
           {
             'never-sent': 'The recording is deleted.',
-            deleted: 'This Listen is deleted from your account.',
+            deleted: DELETED_LINE,
             // True whatever came of it, also when it is posted from the Journal later, or when
             // another account is signed in, whose Journal would not have it.
             'maybe-sent':

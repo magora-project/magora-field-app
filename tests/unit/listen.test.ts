@@ -7,6 +7,7 @@
 // on a phone) and the multipart encoder Expo's native `fetch` uses are real.
 import { convertFormDataAsync } from 'expo/src/winter/fetch/convertFormData';
 
+import { discardPrivate } from '../../src/data/journal';
 import {
   createListen,
   discardListen,
@@ -34,7 +35,7 @@ const mockQuery = () => {
     },
     then: (ok: (v: unknown) => void, fail: (e: unknown) => void) => mockAnswer().then(ok, fail),
   };
-  for (const step of ['select', 'update', 'delete', 'eq', 'retry', 'maybeSingle']) query[step] = () => query;
+  for (const step of ['select', 'update', 'delete', 'eq', 'is', 'retry', 'maybeSingle']) query[step] = () => query;
   return query;
 };
 jest.mock('../../src/lib/supabase', () => ({
@@ -171,6 +172,7 @@ describe('a request that never answers', () => {
     ['insert', () => createListen({ ...take, audioPath: 'p' })],
     ['post', () => publishListen(take.id)],
     ['discard', () => discardListen(take.id)],
+    ['discard from the Journal', () => discardPrivate(take.userId, take.id)],
   ])('fails the %s', async (_name, call) => {
     mockAnswer.mockImplementation(never);
     const done = expect(call()).rejects.toMatchObject({ code: 'no-answer' });

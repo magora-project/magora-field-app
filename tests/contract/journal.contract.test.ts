@@ -5,7 +5,7 @@
 // seeded local stack (contract entry 7, "Journal: my Listens").
 import { randomUUID } from 'crypto';
 
-import { JOURNAL_LIMIT, myListens } from '../../src/data/journal';
+import { discardPrivate, JOURNAL_LIMIT, myListen, myListens } from '../../src/data/journal';
 import { publishListen } from '../../src/data/listen';
 import { supabase } from '../../src/lib/supabase';
 import { localClient, resetListens, SEEDED_LISTEN_IDS, serviceClient, signInWithEmailOtp, supabaseUrl, TEST_EMAIL } from './stack';
@@ -130,6 +130,82 @@ test("another account's draft cannot be posted", async () => {
   await expect(publishListen(draft)).rejects.toMatchObject({ code: 'not-found' });
   const { data } = await serviceClient().from('mobile_detections').select('published').eq('id', draft).single();
   expect(data).toEqual({ published: false });
+});
+
+/** The row as the server has it, whoever may see it. */
+async function stored(id: string) {
+  const { data, error } = await serviceClient().from('mobile_detections').select('published, session_id').eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+test.each(['complete', 'failed', 'pending', 'processing'])('a private Listen is deleted, whatever its status: %s', async (status) => {
+  const uid = await signInTestUser();
+  const draft = await addListen({ status });
+  const other = await addListen({ status });
+  await discardPrivate(uid, draft);
+  expect(await stored(draft)).toBeNull();
+  expect(await stored(other)).not.toBeNull();
+  // Again, as after an answer that was lost.
+  await expect(discardPrivate(uid, draft)).rejects.toMatchObject({ name: 'ListenError', code: 'not-found' });
+});
+
+test('a posted Listen is not deleted', async () => {
+  const uid = await signInTestUser();
+  const draft = await addListen();
+  expect((await myListens(uid))[0]).toMatchObject({ id: draft, published: false });
+  // Posted meanwhile, for example on the portal.
+  const { error } = await serviceClient().from('mobile_detections').update({ published: true }).eq('id', draft);
+  expect(error).toBeNull();
+  await expect(discardPrivate(uid, draft)).rejects.toMatchObject({ code: 'not-found' });
+  expect(await stored(draft)).toMatchObject({ published: true });
+  const { data } = await localClient().from('public_mobile_detections').select('id').eq('id', draft);
+  expect(data).toEqual([{ id: draft }]);
+});
+
+test('a recording of a portal outing is not deleted', async () => {
+  const uid = await signInTestUser();
+  const { id, recording } = await addOuting();
+  await expect(discardPrivate(uid, recording)).rejects.toMatchObject({ code: 'not-found' });
+  expect(await stored(recording)).toEqual({ published: false, session_id: id });
+});
+
+test("another account's Listen is not deleted", async () => {
+  const draft = await addListen();
+  const { user } = await signInWithEmailOtp(`new-${Date.now()}@example.invalid`, supabase);
+  newUsers.push(user.id);
+  await expect(discardPrivate(user.id, draft)).rejects.toMatchObject({ code: 'not-found' });
+  // Also when the account changed after the caller looked.
+  await expect(discardPrivate(TEST_USER, draft)).rejects.toMatchObject({ code: 'not-found' });
+  expect(await stored(draft)).not.toBeNull();
+  // The caller's own filter holds too, for an account that is no longer the one that asked.
+  await supabase.auth.signOut({ scope: 'local' });
+  await signInTestUser();
+  await expect(discardPrivate(user.id, draft)).rejects.toMatchObject({ code: 'not-found' });
+  expect(await stored(draft)).not.toBeNull();
+});
+
+test('signed out, nothing is deleted, and it says so', async () => {
+  const draft = await addListen();
+  await expect(discardPrivate(TEST_USER, draft)).rejects.toMatchObject({ code: 'signed-out' });
+  expect(await stored(draft)).not.toBeNull();
+});
+
+test('myListen gives one row, or null', async () => {
+  const uid = await signInTestUser();
+  const draft = await addListen();
+  await addListen();
+  const listed = (await myListens(uid)).find(({ id }) => id === draft);
+  // The same columns as in the list.
+  expect(await myListen(uid, draft)).toEqual(listed);
+  expect(listed).toBeDefined();
+  expect(await myListen(uid, randomUUID())).toBeNull();
+  expect(await myListen(OTHER_USER, draft)).toBeNull();
+  await supabase.auth.signOut({ scope: 'local' });
+  const { user } = await signInWithEmailOtp(`new-${Date.now()}@example.invalid`, supabase);
+  newUsers.push(user.id);
+  expect(await myListen(TEST_USER, draft)).toBeNull();
+  expect(await myListen(user.id, draft)).toBeNull();
 });
 
 test('no more than the newest 100', async () => {

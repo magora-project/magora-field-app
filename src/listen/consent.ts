@@ -23,6 +23,9 @@ export function consentLines(accuracyM: number | null | 'not-kept'): string[] {
 
 export const POSTED_LINE = 'Thank you. If its clearest sound is unusual for this area, this Listen may not show on the map.';
 
+/** Only once that is known. */
+export const DELETED_LINE = 'This Listen is deleted from your account.';
+
 /** Why nothing could be changed, when it is about who is signed in. */
 export const ACCOUNT_PROBLEMS = {
   'signed-out': 'You are signed out. Sign in, then try again.',

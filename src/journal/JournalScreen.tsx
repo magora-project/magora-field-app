@@ -12,9 +12,10 @@ import { ago } from '../map/words';
 import { WHAT_TO_DO } from '../place/PlaceScreen';
 import { fontFamily } from '../theme/fonts';
 import { useColors } from '../theme/useColors';
+import { DiscardSheet } from './DiscardSheet';
 import { PostSheet } from './PostSheet';
-import { type JournalProblem, type OwnListen, useJournal } from './useJournal';
-import { canPost, stateLine, titleOf } from './words';
+import { type Acting, type JournalProblem, type OwnListen, useJournal } from './useJournal';
+import { canDiscard, canPost, stateLine, titleOf } from './words';
 
 const loadProblem = (problem: JournalProblem) =>
   problem === 'session-unread'
@@ -25,41 +26,50 @@ type Target = ComponentRef<typeof View>;
 type RowProps = {
   listen: OwnListen;
   now: number;
-  posting: boolean;
-  /** Another one is being posted. */
-  waiting: boolean;
+  /** The one being posted or discarded, this or another. */
+  acting: Acting | null;
   onPost: () => void;
-  /** Its text, and its button if it has one. Only for the one last asked about. */
+  onDiscard: () => void;
+  /** Its text, and its buttons if it has them. Only for the one last asked about, and what was asked. */
   words?: Ref<Target>;
-  button?: Ref<Target>;
+  post?: Ref<Target>;
+  discard?: Ref<Target>;
 };
 
-function Row({ listen, now, posting, waiting, onPost, words, button }: RowProps) {
+function Row({ listen, now, acting, onPost, onDiscard, words, post, discard }: RowProps) {
   const colors = useColors();
   const title = titleOf(listen);
   const when = ago(listen.detected_at, now);
   const line = [styles.text, { color: colors.text }];
+  const own = acting?.id === listen.id ? acting.kind : null;
+  const waiting = acting !== null;
+  let state = stateLine(listen);
+  if (own) state = own === 'post' ? 'Posting…' : 'Discarding…';
   return (
     <View style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.muted }]}>
       <View ref={words} accessible tabIndex={-1} style={styles.words}>
         <Text style={[styles.name, { color: colors.text }]}>{title}</Text>
         <Text style={line}>{when}</Text>
-        <Text style={line}>{posting ? 'Posting…' : stateLine(listen)}</Text>
+        <Text style={line}>{state}</Text>
       </View>
-      {canPost(listen) && !posting ? (
+      {!own && canDiscard(listen) ? (
         <View style={styles.buttons}>
-          <Button ref={button} label="Post" fullLabel={`Post ${title}, ${when}`} waiting={waiting} onPress={onPost} />
+          {canPost(listen) ? (
+            <Button ref={post} label="Post" fullLabel={`Post ${title}, ${when}`} waiting={waiting} onPress={onPost} />
+          ) : null}
+          <Button ref={discard} label="Discard" fullLabel={`Discard ${title}, ${when}`} waiting={waiting} onPress={onDiscard} />
         </View>
       ) : null}
     </View>
   );
 }
 
-/** The person's own Listens, posted or not, and posting one that is not. */
+/** The person's own Listens, posted or not, and posting or discarding one that is not. */
 export function JournalScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { listens, signedOut, busy, problem, old, now, reload, asked, posting, ask, post, close, signIn } = useJournal();
+  const journal = useJournal();
+  const { listens, signedOut, busy, problem, old, now, reload, asked, acting, close, signIn } = journal;
   const rows = listens ?? [];
 
   // `old`: the last try that ended failed, so what was read before it may no longer be so.
@@ -81,7 +91,7 @@ export function JournalScreen() {
   useAnnounce(asked || unsure ? '' : [wrong, line].filter(Boolean).join(' '));
 
   // From the sheet back to the button that opened it, or, once that is gone, to its Listen.
-  const [opener, setOpener] = useState<string | null>(null);
+  const [opener, setOpener] = useState<Acting | null>(null);
   const button = useRef<Target>(null);
   const words = useRef<Target>(null);
   const heading = useRef<Target>(null);
@@ -118,23 +128,39 @@ export function JournalScreen() {
           {askSignIn || none ? <Button label="Go listen" onPress={() => router.navigate('/listen')} /> : null}
         </View>
       ) : null}
-      {rows.map((listen) => (
-        <Row
-          key={listen.id}
-          listen={listen}
-          now={now}
-          posting={listen.id === posting}
-          waiting={posting !== null}
-          onPost={() => {
-            setOpener(listen.id);
-            ask(listen);
-          }}
-          words={listen.id === opener ? words : undefined}
-          button={listen.id === opener ? button : undefined}
+      {rows.map((listen) => {
+        const opened = opener?.id === listen.id ? opener.kind : null;
+        return (
+          <Row
+            key={listen.id}
+            listen={listen}
+            now={now}
+            acting={acting}
+            onPost={() => {
+              setOpener({ id: listen.id, kind: 'post' });
+              journal.askToPost(listen);
+            }}
+            onDiscard={() => {
+              setOpener({ id: listen.id, kind: 'discard' });
+              journal.askToDiscard(listen);
+            }}
+            words={opened ? words : undefined}
+            post={opened === 'post' ? button : undefined}
+            discard={opened === 'discard' ? button : undefined}
+          />
+        );
+      })}
+      {asked?.kind === 'post' ? (
+        <PostSheet asked={asked} posting={acting?.id === asked.listen.id} onPost={journal.post} onSignIn={signIn} onClose={close} />
+      ) : null}
+      {asked?.kind === 'discard' ? (
+        <DiscardSheet
+          asked={asked}
+          discarding={acting?.id === asked.listen.id}
+          onDiscard={journal.discard}
+          onSignIn={signIn}
+          onClose={close}
         />
-      ))}
-      {asked ? (
-        <PostSheet asked={asked} posting={posting === asked.listen.id} onPost={post} onSignIn={signIn} onClose={close} />
       ) : null}
     </ScrollView>
   );
