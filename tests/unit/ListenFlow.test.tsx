@@ -1459,6 +1459,20 @@ describe('discarding', () => {
       expect(button('Start listening')).toBeEnabled();
     });
 
+    test('news that it was discarded comes while it is read, as posted: discarded, and the Journal is told nothing else', async () => {
+      const slow = Promise.withResolvers<unknown>();
+      mockDiscardPrivate.mockRejectedValue(new ListenError('no-answer', 'slow'));
+      mockMyListen.mockReturnValue(slow.promise);
+      await open();
+      await record();
+      await press('Discard');
+      await news('deleted');
+      await act(async () => slow.resolve(row(true)));
+      await flush();
+      expect(isDiscarded()).toBe(true);
+      expect(told).toEqual([]);
+    });
+
     test('its note is asked for, as a post from the Journal may still wait for its answer', async () => {
       mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
       mockMyListen.mockResolvedValue(row(true));
@@ -1804,8 +1818,7 @@ describe('posting', () => {
     expect(title('Discarded')).toBeTruthy();
   });
 
-  test('not found on another account is not a discard', async () => {
-    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'not yours'));
+  test('a discard with another account signed in is not one', async () => {
     await open();
     await record();
     mockAuthState = signedInAs(sessionOf('someone-else'));
