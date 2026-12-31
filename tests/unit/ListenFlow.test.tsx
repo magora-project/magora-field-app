@@ -1633,6 +1633,20 @@ describe('discarding', () => {
       expect(mockDiscardPrivate).not.toHaveBeenCalled();
     });
 
+    test('also when that news comes after the discard failed', async () => {
+      await postUnconfirmed();
+      mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+      await press('Discard');
+      await news('posted');
+      await flush();
+      expect(title('Posted')).toBeTruthy();
+      expect(screen.queryByText(IS_POSTED)).toBeNull();
+      expect(alert()).toHaveTextContent(NOT_CONFIRMED);
+      await press('Discard');
+      expect(isDiscarded()).toBe(true);
+      expect(mockData.discardListen).toHaveBeenCalledTimes(2);
+    });
+
     test('also after a second post that was not sent', async () => {
       await postUnconfirmed();
       mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
