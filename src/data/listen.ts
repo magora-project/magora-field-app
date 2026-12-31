@@ -13,7 +13,7 @@ const BUCKET = 'temp-audio';
 const MIME = { m4a: 'audio/mp4', webm: 'audio/webm' };
 // Expo's native `fetch` never times out, so a dropped connection would hang.
 const READ_LIMIT_MS = 10_000;
-const CALL_LIMIT_MS = 30_000;
+export const CALL_LIMIT_MS = 30_000;
 // Long: a five-minute take over a weak signal.
 const UPLOAD_LIMIT_MS = 300_000;
 
@@ -64,7 +64,7 @@ export function newListenId(): string {
 }
 
 /** Runs `request`, and throws `no-answer` if it has not finished after `ms`. */
-async function within<T>(ms: number, request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
+export async function within<T>(ms: number, request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_resolve, reject) => {
@@ -80,7 +80,7 @@ async function within<T>(ms: number, request: (signal: AbortSignal) => PromiseLi
   }
 }
 
-async function requireOwnSession(): Promise<Session> {
+export async function requireOwnSession(): Promise<Session> {
   const { data, error } = await supabase.auth.getSession();
   // For example offline with an expired token: the person is still signed in.
   if (error) throw error;
@@ -211,7 +211,7 @@ export async function pollListen(
 
 // Row level security drops an update or delete of a row that is not the caller's
 // without an error, so both ask for the changed row back and check that it came.
-function assertChanged({ data, error }: { data: unknown[] | null; error: Error | null }): void {
+export function assertChanged({ data, error }: { data: unknown[] | null; error: Error | null }): void {
   if (error) throw error;
   if (!data?.length) throw new ListenError('not-found', 'This Listen is not on this account');
 }

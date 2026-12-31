@@ -21,11 +21,18 @@ const mockData = {
   publishListen: jest.fn(),
   discardListen: jest.fn(),
   fetchInsight: jest.fn(),
+  uploadAudio: jest.fn(),
+  createListen: jest.fn(),
 };
+const mockDiscardPrivate = jest.fn();
+jest.mock('../../src/data/journal', () => ({
+  ...jest.requireActual('../../src/data/journal'),
+  discardPrivate: (...args: unknown[]) => mockDiscardPrivate(...args),
+}));
 let mockIds = 0;
 jest.mock('../../src/data/listen', () => {
   const calls = Object.fromEntries(
-    ['sendListen', 'pollListen', 'publishListen', 'discardListen', 'fetchInsight'].map((name) => [
+    ['sendListen', 'pollListen', 'publishListen', 'discardListen', 'fetchInsight', 'uploadAudio', 'createListen'].map((name) => [
       name,
       (...args: unknown[]) => mockData[name as keyof typeof mockData](...args),
     ]),
@@ -183,6 +190,9 @@ beforeEach(() => {
   mockData.publishListen.mockReset().mockResolvedValue(undefined);
   mockData.discardListen.mockReset().mockResolvedValue(undefined);
   mockData.fetchInsight.mockReset().mockResolvedValue(null);
+  mockData.uploadAudio.mockReset().mockResolvedValue('me/listen-1.m4a');
+  mockData.createListen.mockReset().mockResolvedValue(undefined);
+  mockDiscardPrivate.mockReset().mockResolvedValue(undefined);
   logs.forEach((spy) => spy.mockClear());
 });
 
@@ -302,6 +312,7 @@ describe('sending', () => {
           detectedAt: start,
           deviceInfo: { tz_offset: new Date().getTimezoneOffset() },
         },
+        expect.anything(),
       ],
     ]);
     expect(mockDeleted).toEqual([]);
@@ -329,7 +340,7 @@ describe('sending', () => {
     expect(mockDeleted).toEqual([]);
     await press('Try again');
     const [first, second] = mockData.sendListen.mock.calls;
-    expect(second).toEqual(first);
+    expect(second[0]).toEqual(first[0]);
     // The spot is where it was recorded, so it is not looked up again.
     expect(mockPosition).toHaveBeenCalledTimes(1);
     expect(mockDeleted).toEqual([FILE]);
@@ -395,7 +406,7 @@ describe('signing in', () => {
     expect(screen.getByLabelText('Email')).toBeTruthy();
     await signInThroughTheScreen(ME);
     expect(mockData.sendListen.mock.calls).toEqual([
-      [expect.objectContaining({ id: 'listen-1', uri: FILE, userId: 'me', detectedAt: expect.stringMatching(/^2026-12-29T14:00:0/) })],
+      [expect.objectContaining({ id: 'listen-1', uri: FILE, userId: 'me', detectedAt: expect.stringMatching(/^2026-12-29T14:00:0/) }), expect.anything()],
     ]);
     expect(title('1 voice at this spot')).toBeTruthy();
   });
@@ -528,7 +539,7 @@ describe('location', () => {
     expect(mockData.sendListen).not.toHaveBeenCalled();
     mockAskLocation.mockResolvedValue({ status: 'granted', granted: true, canAskAgain: true });
     await press('Allow location');
-    expect(mockData.sendListen.mock.calls).toEqual([[expect.objectContaining({ id: 'listen-1', uri: FILE })]]);
+    expect(mockData.sendListen.mock.calls).toEqual([[expect.objectContaining({ id: 'listen-1', uri: FILE }), expect.anything()]]);
   });
 
   test('a take waiting for its location can be discarded', async () => {
@@ -1055,6 +1066,210 @@ describe('posted from the Journal while something else was under way', () => {
     await press('Post to the map');
     await press('Post to the map');
     expect(told).toEqual([['listen-1', 'maybe-posted'], ['listen-1', 'posted']]);
+    stop();
+  });
+});
+
+describe('discarded from the Journal', () => {
+  const news = (what: 'posted' | 'maybe-posted' | 'deleted') =>
+    act(async () => {
+      tellPostNews('journal', 'listen-1', what);
+    });
+  const DELETED = 'This Listen is deleted from your account.';
+  const MAYBE_SENT = /^The recording is deleted here, but part of the send may have worked\./;
+  /** The real steps of a send, with its upload and its insert replaced. */
+  const sendForReal = () => mockData.sendListen.mockImplementation(jest.requireActual('../../src/data/listen').sendListen);
+  const told = () => {
+    const all: unknown[] = [];
+    return { all, stop: onPostNews('listen', (...one) => all.push(one)) };
+  };
+
+  test('its result is no longer shown, nor what is told of it later', async () => {
+    await open();
+    await record();
+    await news('deleted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(DELETED)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Post|Keep it private|^Discard/ })).toBeNull();
+    await news('posted');
+    await news('maybe-posted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    await press('Listen again');
+    expect(button('Start listening')).toBeEnabled();
+  });
+
+  test('news of another Listen changes nothing', async () => {
+    await open();
+    await record();
+    await act(async () => tellPostNews('journal', 'another', 'deleted'));
+    await flush();
+    expect(title('1 voice at this spot')).toBeTruthy();
+  });
+
+  test('its result comes later, and is not shown', async () => {
+    const result = Promise.withResolvers<PollResult>();
+    mockData.pollListen.mockReturnValue(result.promise);
+    await open();
+    await record();
+    await news('deleted');
+    await act(async () => result.resolve({ status: 'complete', species: [WREN] }));
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockData.fetchInsight).not.toHaveBeenCalled();
+  });
+
+  test('it stops waiting for a result that takes long', async () => {
+    mockData.pollListen.mockResolvedValue({ status: 'timeout' });
+    await open();
+    await record();
+    expect(title(STILL)).toBeTruthy();
+    await news('deleted');
+    mockData.pollListen.mockClear();
+    await act(() => jest.advanceTimersByTimeAsync(120_000));
+    expect(title('Discarded')).toBeTruthy();
+    expect(mockData.pollListen).not.toHaveBeenCalled();
+  });
+
+  test('after it was said to be posted, the Journal is still believed', async () => {
+    await open();
+    await record();
+    await news('posted');
+    await news('deleted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('a post from here that then finds nothing stays discarded', async () => {
+    const slow = Promise.withResolvers<void>();
+    mockData.publishListen.mockReturnValue(slow.promise);
+    await open();
+    await record();
+    await press('Post to the map');
+    await news('deleted');
+    await act(async () => slow.reject(new ListenError('not-found', 'gone')));
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Listen again')).toBeEnabled();
+  });
+
+  test('a take whose send failed, though it had arrived: its file goes, and it is not sent again', async () => {
+    mockData.sendListen.mockRejectedValue(new Error('lost'));
+    await open();
+    await record();
+    expect(title('Not sent')).toBeTruthy();
+    await news('deleted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(DELETED)).toBeTruthy();
+    expect(mockDeleted).toEqual([FILE]);
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+  });
+
+  /** A first send whose answer was lost, and a retry that is held where `hold` says. */
+  async function retryHeldAt(hold: 'uploadAudio' | 'createListen') {
+    sendForReal();
+    mockData.createListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    expect(title('Not sent')).toBeTruthy();
+    const held = Promise.withResolvers<unknown>();
+    mockData[hold].mockReturnValueOnce(held.promise);
+    await press('Try again');
+    expect(title('Sending')).toBeTruthy();
+    expect(mockData.uploadAudio).toHaveBeenCalledTimes(2);
+    expect(mockData.createListen).toHaveBeenCalledTimes(hold === 'createListen' ? 2 : 1);
+    return held;
+  }
+
+  test('during the upload of a retry: no row is made again, and the file goes once the send has ended', async () => {
+    const upload = await retryHeldAt('uploadAudio');
+    await news('deleted');
+    await flush();
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    // It may still be reading the file.
+    expect(mockDeleted).toEqual([]);
+    await act(async () => upload.resolve('me/listen-1.m4a'));
+    await flush();
+    expect(mockData.createListen).toHaveBeenCalledTimes(1);
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test.each(['resolved', 'rejected'])('during the insert of a retry, which is then %s: the row it can have made is deleted, once', async (how) => {
+    const { all, stop } = told();
+    const insert = await retryHeldAt('createListen');
+    await news('deleted');
+    await flush();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    // Not before the insert has ended: it could still make the row after that.
+    expect(mockDiscardPrivate).not.toHaveBeenCalled();
+    expect(mockDeleted).toEqual([]);
+    await act(async () => (how === 'resolved' ? insert.resolve(undefined) : insert.reject(new ListenError('no-answer', 'slow'))));
+    await flush();
+    expect(mockDiscardPrivate.mock.calls).toEqual([['me', 'listen-1']]);
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title('Discarded')).toBeTruthy();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    expect(mockData.pollListen).not.toHaveBeenCalled();
+    // The Journal can have read the row in between.
+    expect(all).toEqual([['listen-1', 'deleted']]);
+    stop();
+  });
+
+  test('a row that is posted before the late insert is cleaned up stays, and nothing false is said', async () => {
+    const { all, stop } = told();
+    const insert = await retryHeldAt('createListen');
+    await news('deleted');
+    // The delete is of a private one only, so the server finds none.
+    mockDiscardPrivate.mockRejectedValue(new ListenError('not-found', 'posted'));
+    await act(async () => insert.resolve(undefined));
+    await flush();
+    expect(mockDiscardPrivate).toHaveBeenCalledTimes(1);
+    expect(mockData.discardListen).not.toHaveBeenCalled();
+    expect(screen.getByText(MAYBE_SENT)).toBeTruthy();
+    expect(all).toEqual([]);
+    stop();
+  });
+
+  test('the Journal is told of a discard here, and only once it is sure', async () => {
+    const { all, stop } = told();
+    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(all).toEqual([]);
+    await press('Discard');
+    expect(all).toEqual([['listen-1', 'deleted']]);
+    stop();
+  });
+
+  test('and of one found to be gone by a post', async () => {
+    const { all, stop } = told();
+    mockData.publishListen.mockRejectedValue(new ListenError('not-found', 'gone'));
+    await open();
+    await record();
+    await press('Post to the map');
+    expect(all).toEqual([['listen-1', 'deleted']]);
+    stop();
+  });
+
+  test('but not of a take that was never sent, or may have been', async () => {
+    const { all, stop } = told();
+    mockData.sendListen.mockRejectedValue(new Error('lost'));
+    mockData.discardListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+    expect(all).toEqual([]);
     stop();
   });
 });

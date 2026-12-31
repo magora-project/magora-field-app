@@ -4,7 +4,9 @@ import { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { discardPrivate } from '../data/journal';
 import {
+  createListen,
   discardListen,
   fetchInsight,
   ListenError,
@@ -13,6 +15,7 @@ import {
   publishListen,
   sendListen,
   type Take as SentTake,
+  uploadAudio,
 } from '../data/listen';
 import { accountNow, requireSession, useSession } from '../lib/auth';
 import { type HeardSpecies, isHiddenSpecies, MIN_CONFIDENCE } from '../lib/species';
@@ -72,7 +75,9 @@ type Take = Pick<SentTake, 'id' | 'uri' | 'ext' | 'detectedAt' | 'deviceInfo'> &
   /** The row is on the server, and the file is gone. */
   sent?: boolean;
   /** What the Journal, which can post it too, said of it. After `posted`, only a discard changes what is shown. */
-  news?: PostNews;
+  news?: Exclude<PostNews, 'deleted'>;
+  /** It was discarded in the Journal, and is no longer the current one. */
+  deleted?: boolean;
   /** `advance` is at work on it. */
   busy?: boolean;
 };
@@ -156,6 +161,7 @@ export function useListenFlow() {
     const take = current.current;
     if (!take || take.busy) return;
     take.busy = true;
+    let inserting = false;
     try {
       if (!take.spot) {
         show(take, { at: 'locating' });
@@ -173,8 +179,20 @@ export function useListenFlow() {
         if (take.userId !== account) throw new ListenError('wrong-account', 'This take was recorded with another account');
         const { id, uri: file, ext, detectedAt, deviceInfo, userId, spot } = { ...take, userId: account, spot: take.spot };
         take.tried = true;
-        await sendListen({ id, userId, uri: file, ext, lat: spot.lat, lon: spot.lon, detectedAt, deviceInfo });
+        await sendListen(
+          { id, userId, uri: file, ext, lat: spot.lat, lon: spot.lon, detectedAt, deviceInfo },
+          {
+            uploadAudio,
+            createListen: async (row) => {
+              // It would make the row again.
+              if (take.deleted) throw new Error('Discarded meanwhile');
+              inserting = true;
+              await createListen(row);
+            },
+          },
+        );
       } catch (error) {
+        if (take.deleted) return;
         // In the Journal, so an earlier send did arrive, though its answer was lost.
         if (!take.news) {
           const code = codeOf(error);
@@ -184,12 +202,22 @@ export function useListenFlow() {
           return show(take, { at: 'send-failed', why: code === 'no-audio' ? code : 'connection' });
         }
       }
+      if (take.deleted) return;
       take.sent = true;
       deleteAudio(take.uri);
     } finally {
       take.busy = false;
       // Unmounted meanwhile, so nothing can send it any more.
       if (current.current !== take && !take.sent) deleteAudio(take.uri);
+      // The insert can have made the row again, also if it got no answer. Not `discardListen`:
+      // one that was posted meanwhile stays.
+      if (take.deleted && inserting) {
+        void discardPrivate(take.userId!, take.id).then(
+          // The Journal can have read it in between.
+          () => tellPostNews('listen', take.id, 'deleted'),
+          () => {},
+        );
+      }
     }
     if (current.current === take && take.news !== 'posted') await hear(take);
   }, [hear, show]);
@@ -251,13 +279,29 @@ export function useListenFlow() {
     [],
   );
 
-  // Posted from the Journal, where this same Listen is, or found there to be posted.
+  /** Discarded in the Journal: nothing more is shown or heard of it here. */
+  const dropDeleted = useCallback(
+    (take: Take) => {
+      take.deleted = true;
+      // A send under way could make the row again. `advance` prevents that if it can, and else
+      // deletes it, but that can fail.
+      show(take, { at: 'discarded', left: take.busy ? 'maybe-sent' : 'deleted' });
+      current.current = null;
+      // At work, `advance` may still be reading the file, and deletes it after.
+      if (!take.sent && !take.busy) deleteAudio(take.uri);
+    },
+    [show],
+  );
+
+  // Posted or discarded from the Journal, where this same Listen is, or found there to be posted.
   useEffect(
     () =>
       onPostNews('journal', (id, news) => {
         const take = current.current;
+        if (take?.id !== id) return;
+        if (news === 'deleted') return dropDeleted(take);
         // Once known to be posted, a later doubt changes nothing.
-        if (take?.id !== id || (take.news === 'posted' && news !== 'posted')) return;
+        if (take.news === 'posted' && news !== 'posted') return;
         take.news = news;
         setMaybePublic(true);
         setActionProblem(news === 'posted' ? null : news);
@@ -269,7 +313,7 @@ export function useListenFlow() {
         deleteAudio(take.uri);
         if (news !== 'posted') void hear(take);
       }),
-    [hear, show],
+    [dropDeleted, hear, show],
   );
 
   const start = async () => {
@@ -335,6 +379,7 @@ export function useListenFlow() {
           const account = await accountNow().catch(() => undefined);
           if (account === take.userId) {
             show(take, { at: 'discarded', left: 'deleted' });
+            tellPostNews('listen', take.id, 'deleted');
             // As after a discard: late news of a post must not replace this.
             current.current = null;
             return;
@@ -356,6 +401,7 @@ export function useListenFlow() {
     act('discarding', async (take) => {
       const done = (left: Extract<Step, { at: 'discarded' }>['left']) => {
         show(take, { at: 'discarded', left });
+        if (left === 'deleted') tellPostNews('listen', take.id, 'deleted');
         current.current = null;
         if (!take.sent) deleteAudio(take.uri);
       };

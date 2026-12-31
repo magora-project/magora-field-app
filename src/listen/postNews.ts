@@ -1,8 +1,12 @@
-// The Listen tab and the Journal can show the same Listen, and each can post it. Each tells
-// the other what came of a post, so that neither calls a public Listen private.
+// The Listen tab and the Journal can show the same Listen, and each can post or discard it. Each
+// tells the other what came of that, so that neither calls a public Listen private, or offers
+// one that is gone.
 
-/** `maybe-posted`: a post got no answer, so it may be public. */
-export type PostNews = 'posted' | 'maybe-posted';
+/**
+ * - `maybe-posted`: a post got no answer, so it may be public.
+ * - `deleted`: it is known to be deleted from the account.
+ */
+export type PostNews = 'posted' | 'maybe-posted' | 'deleted';
 type Teller = 'listen' | 'journal';
 type Hear = (id: string, news: PostNews) => void;
 
