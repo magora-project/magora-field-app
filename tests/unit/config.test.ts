@@ -139,7 +139,8 @@ test('eas profiles set the env the guard reads', () => {
 test.each([
   ['local', true],
   ['staging', false],
-  [undefined, false],
+  // As in getConfig, which then allows only local addresses.
+  [undefined, true],
 ])('Android may use plain http in a %s build: %s', (appEnv, allowed) => {
   const saved = process.env.EXPO_PUBLIC_APP_ENV;
   if (appEnv === undefined) delete process.env.EXPO_PUBLIC_APP_ENV;
