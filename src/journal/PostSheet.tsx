@@ -39,7 +39,10 @@ function linesOf({ listen, step }: Asked): string[] {
 
 function problemOf({ listen, step, problem }: Asked, posting: boolean): string | null {
   if (step !== 'ask' || posting) return null;
-  if (problem) return ACCOUNT_PROBLEMS[problem];
+  if (problem) {
+    const doubt = listen.tried === 'no-answer' ? ' An earlier try to post this got no answer, so it may be on the map.' : '';
+    return ACCOUNT_PROBLEMS[problem] + doubt;
+  }
   if (listen.tried === 'no-answer') return 'We could not confirm the post, so it may be on the map. Post again to be sure.';
   if (listen.tried === 'still-private') {
     return 'The post got no answer. When Magora checked after that, this Listen was still private. Check your connection, then try again.';

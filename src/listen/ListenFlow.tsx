@@ -251,9 +251,9 @@ function faceOf(flow: Flow): Face {
       return {
         title: 'Posted',
         lines: [POSTED_LINE],
-        // Of a discard that was under way when the Journal posted it.
-        problem: flow.actionProblem === 'not-discarded' ? problem : undefined,
-        actions: flow.actionProblem === 'not-discarded' || flow.acting === 'discarding' ? [listenAgain, discard] : [listenAgain],
+        // Of a discard that the news of the post overtook. No other problem matters any more.
+        problem: flow.discardFailed ? problem : undefined,
+        actions: flow.discardFailed || flow.acting === 'discarding' ? [listenAgain, ...askSignIn, discard] : [listenAgain],
       };
     case 'discarded':
       return {

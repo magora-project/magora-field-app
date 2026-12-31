@@ -74,6 +74,10 @@ export function useJournal() {
   }
   /** The Listens whose last try to post got no answer. A read finds out what became of them. */
   const lost = useRef(new Set<string>());
+  /** Those known to be posted. A lost answer cannot make that unsure again. */
+  const known = useRef(new Set<string>());
+  /** The one being posted. State updates too late to stop a second tap. */
+  const inFlight = useRef<string | null>(null);
   const reading = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!turn) return;
@@ -95,13 +99,17 @@ export function useJournal() {
       try {
         const rows = account ? await myListens(account, cancel.signal) : [];
         if (cancel.signal.aborted) return;
-        for (const row of rows) if (row.published) tellPostNews('journal', row.id, 'posted');
         const listens = rows.map((row): OwnListen => {
-          if (!lost.current.has(row.id)) return row;
-          if (!row.published) return { ...row, tried: 'still-private' };
-          // It did work, so do what follows a post.
-          lost.current.delete(row.id);
-          void fetchInsight(row.id);
+          const { id, published } = row;
+          if (!published) {
+            known.current.delete(id);
+            return lost.current.has(id) ? { ...row, tried: 'still-private' } : row;
+          }
+          // A post from here did work, before its answer or without one, so do what follows a post.
+          if ((lost.current.has(id) || inFlight.current === id) && !known.current.has(id)) void fetchInsight(id);
+          lost.current.delete(id);
+          known.current.add(id);
+          tellPostNews('journal', id, 'posted');
           return row;
         });
         setNow(Date.now());
@@ -129,9 +137,11 @@ export function useJournal() {
   /** Shows what came of a post, made here or in the Listen tab. */
   const learn = useCallback(
     (id: string, news: PostNews) => {
-      const posted = news === 'posted';
-      if (posted) lost.current.delete(id);
-      else lost.current.add(id);
+      const posted = news === 'posted' || known.current.has(id);
+      if (posted) {
+        lost.current.delete(id);
+        known.current.add(id);
+      } else lost.current.add(id);
       const update = (row: OwnListen): OwnListen =>
         row.id !== id ? row : posted ? { ...row, published: true, tried: undefined } : { ...row, tried: 'no-answer' };
       setAnswer((last) => last && { ...last, listens: last.listens.map(update) });
@@ -146,8 +156,6 @@ export function useJournal() {
 
   /** The one being posted. It goes on when its question is closed by leaving the tab. */
   const [posting, setPosting] = useState<string | null>(null);
-  // State updates too late to stop a second tap.
-  const inFlight = useRef<string | null>(null);
 
   const post = async () => {
     if (!viewer || asked?.step !== 'ask' || inFlight.current) return;
@@ -173,13 +181,14 @@ export function useJournal() {
           setAnswer((last) => last && { ...last, listens: last.listens.filter((row) => row.id !== id) });
           return readAgain();
         }
-        tellPostNews('journal', id, 'maybe-posted');
+        if (!known.current.has(id)) tellPostNews('journal', id, 'maybe-posted');
         return learn(id, 'maybe-posted');
       }
+      // The portal keeps an insight only for a posted Listen: this one is stored and public. It
+      // never rejects. A read that found the post first has asked for it.
+      if (!known.current.has(id)) void fetchInsight(id);
       tellPostNews('journal', id, 'posted');
       learn(id, 'posted');
-      // The portal keeps an insight only for a posted Listen: this one is stored and public. It never rejects.
-      void fetchInsight(id);
     } finally {
       inFlight.current = null;
       setPosting(null);

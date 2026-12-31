@@ -894,6 +894,79 @@ describe('posted from the Journal while something else was under way', () => {
     expect(title('Discarded')).toBeTruthy();
   });
 
+  test('a discard that failed before the news is not forgotten', async () => {
+    mockData.discardListen.mockRejectedValueOnce(new ListenError('no-answer', 'slow'));
+    await open();
+    await record();
+    await press('Discard');
+    await news('posted');
+    // Told again by each read of the Journal.
+    await news('posted');
+    await flush();
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not confirm that it was discarded/);
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('a discard that fails for want of the account says so, and can be tried again after signing in', async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.discardListen.mockReturnValueOnce(new Promise((_yes, no) => (refuse = no)));
+    await open();
+    await record();
+    await press('Discard');
+    await news('posted');
+    mockAuthState = signedInAs(null);
+    await act(async () => refuse(new ListenError('signed-out', 'signed out')));
+    await flush();
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.getByRole('alert')).toHaveTextContent(/signed out/);
+    await press('Sign in');
+    await signInThroughTheScreen(ME);
+    await press('Discard');
+    expect(title('Discarded')).toBeTruthy();
+  });
+
+  test('another problem from before the news is not shown as one of a discard', async () => {
+    mockData.publishListen.mockRejectedValueOnce(new ListenError('signed-out', 'signed out'));
+    await open();
+    await record();
+    await press('Post to the map');
+    await news('posted');
+    await flush();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+  });
+
+  test('posted is not made unsure by later news, also not for a result still to come', async () => {
+    let answer: (result: PollResult) => void = () => {};
+    mockData.pollListen.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await open();
+    await record();
+    await news('posted');
+    await news('maybe-posted');
+    await act(async () => answer({ status: 'complete', species: [WREN] }));
+    await flush();
+    expect(title('Posted')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Post to the map' })).toBeNull();
+  });
+
+  test.each(['posted', 'maybe-posted'] as const)('a send still under way when the news (%s) comes did arrive, though it then fails', async (what) => {
+    let refuse: (error: Error) => void = () => {};
+    mockData.sendListen.mockReturnValue(new Promise((_yes, no) => (refuse = no)));
+    await open();
+    await record();
+    await news(what);
+    // It may still be reading the file.
+    expect(mockDeleted).toEqual([]);
+    await act(async () => refuse(new Error('lost')));
+    await flush();
+    expect(mockDeleted).toEqual([FILE]);
+    expect(title(what === 'posted' ? 'Posted' : '1 voice at this spot')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Keep it private' })).toBeNull();
+    expect(mockData.sendListen).toHaveBeenCalledTimes(1);
+  });
+
   test('still waiting for the result, it does not say that it is not on the map', async () => {
     mockData.pollListen.mockResolvedValue({ status: 'timeout' });
     await open();

@@ -559,6 +559,49 @@ describe('posting', () => {
     expect(mockData.fetchInsight).toHaveBeenCalledTimes(1);
   });
 
+  test('found posted before its own answer is lost: it stays posted, and its note is asked for once', async () => {
+    let lose: (error: Error) => void = () => {};
+    const news: unknown[] = [];
+    const stop = onPostNews('journal', (...one) => news.push(one));
+    mockData.publishListen.mockReturnValue(new Promise((_yes, no) => (lose = no)));
+    const { row } = await ask();
+    await press(POST);
+    mockData.myListens.mockResolvedValueOnce([{ ...row, published: true }]).mockRejectedValue(new ReadError('unreachable'));
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await settle();
+    expect(mockData.fetchInsight.mock.calls).toEqual([[row.id]]);
+    await act(async () => lose(new ListenError('no-answer', 'slow')));
+    await settle();
+    expect(title('Posted')).toBeTruthy();
+    // The Listen tab is not told that it is unsure after all.
+    expect(news).toEqual([[row.id, 'posted']]);
+    expect(mockData.fetchInsight).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  test('found posted before its own answer comes: its note is not asked for twice', async () => {
+    const slow = deferred<void>();
+    mockData.publishListen.mockReturnValue(slow.promise);
+    const { row } = await ask();
+    await press(POST);
+    mockData.myListens.mockResolvedValue([{ ...row, published: true }]);
+    await act(async () => appState.mock.calls.forEach(([, listener]) => listener('active')));
+    await settle();
+    await act(async () => slow.resolve());
+    await settle();
+    expect(mockData.fetchInsight.mock.calls).toEqual([[row.id]]);
+  });
+
+  test('after no answer, a retry that cannot check the sign-in still says that it may be public', async () => {
+    mockData.publishListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
+    await ask();
+    mockData.myListens.mockRejectedValue(new ReadError('unreachable'));
+    await press(POST);
+    mockAuth.getSession.mockResolvedValue(unreadable);
+    await press(POST);
+    expect(screen.getByText(/^We could not check your sign-in\..*An earlier try to post this got no answer, so it may be on the map\.$/)).toBeTruthy();
+  });
+
   test('no answer, and the list still has it as private: it says exactly that', async () => {
     mockData.publishListen.mockRejectedValue(new ListenError('no-answer', 'slow'));
     await ask();
